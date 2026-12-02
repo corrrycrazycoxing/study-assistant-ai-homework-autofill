@@ -1,6 +1,6 @@
 /* Retain the notebook used by a quiz across Canvas's full-page submission navigation. */
 (() => {
-  const types=new Set(['canvasQuizTrackPrepared','canvasQuizSubmitIntent','canvasQuizSubmitted','readingsCleanupSubmit']);
+  const types=new Set(['canvasQuizTrackPrepared','canvasQuizSubmitIntent','canvasQuizSubmitCancel','canvasQuizSubmitted','readingsCleanupSubmit']);
   const bookUrl=value=>{try{const u=new URL(value);return ['https://notebook.google.com','https://notebooklm.google.com'].includes(u.origin)&&/^\/notebook\/[\w-]+$/.test(u.pathname)?u.origin+u.pathname:null;}catch{return null;}};
   let queue=Promise.resolve();
   const serial=fn=>{const next=queue.then(fn);queue=next.catch(()=>{});return next;};
@@ -38,7 +38,7 @@
     const key=sender.tab.id+'|'+base,{quizNotebookUses:uses={}}=await chrome.storage.session.get('quizNotebookUses'),use=uses[key];
     async function finishCourse(){
       const {canvasMcGrawCourse:run}=await chrome.storage.session.get('canvasMcGrawCourse');
-      if(run?.includeCanvasQuizzes&&run.tab===sender.tab.id&&run.quizBase===base&&['quiz-running','review'].includes(run.phase)){
+      if(run?.includeCanvasQuizzes&&run.tab===sender.tab.id&&run.quizBase===base&&['quiz-running','quiz-review','review'].includes(run.phase)){
         run.phase='returning';run.updated=Date.now();await chrome.storage.session.set({canvasMcGrawCourse:run});await chrome.tabs.update(run.tab,{url:run.listUrl,active:true});
       }
     }
@@ -46,9 +46,18 @@
     const {quizSubmitIntents:intents={}}=await chrome.storage.session.get('quizSubmitIntents');
     if(message.type==='canvasQuizSubmitIntent'){
       if(new URL(sender.url).pathname!==new URL(base).pathname+'/take')return {received:false};
-      intents[key]={created:Date.now(),documentId:sender.documentId};
-      if(use&&Date.now()-use.usedAt<=14400000)use.intent=true;
-      await chrome.storage.session.set({quizSubmitIntents:intents,quizNotebookUses:uses});return {received:true};
+      const id=message.automatic===true?crypto.randomUUID():null;
+      intents[key]={created:Date.now(),documentId:sender.documentId,id};
+      if(!id&&use&&Date.now()-use.usedAt<=14400000)use.intent=true;
+      await chrome.storage.session.set({quizSubmitIntents:intents,quizNotebookUses:uses});return {received:true,id};
+    }
+    if(message.type==='canvasQuizSubmitCancel'){
+      const intent=intents[key];
+      if(intent?.id&&message.id===intent.id&&intent.documentId===sender.documentId){
+        delete intents[key];
+        await chrome.storage.session.set({quizSubmitIntents:intents});
+      }
+      return {received:true};
     }
     if(message.type!=='canvasQuizSubmitted'||new URL(sender.url).pathname!==new URL(base).pathname||message.confirmed!==true)return {received:false};
     const hasIntent=intents[key]&&Date.now()-intents[key].created<=14400000;

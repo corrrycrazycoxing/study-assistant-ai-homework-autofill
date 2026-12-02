@@ -1,0 +1,5 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('popup/mindtap-issues.js','utf8'),c={URL};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function safeActivity('),source.indexOf('async function render(')),c);
+assert.equal(c.safeActivity('javascript:alert(1)'),null);assert.equal(c.safeActivity('https://evil.example/?id=1001'),null);assert.equal(c.safeActivity('https://ng.cengage.com/static/nb/ui/evo/index.html?id=1001&deploymentId=123&ck=secret'),'https://ng.cengage.com/static/nb/ui/evo/index.html?id=1001&deploymentId=123');assert(!source.includes('innerHTML'),'stored receipts render only as text');assert(source.includes('mindtapQuestionIssues'));assert(source.includes('JSON.stringify(receipts,null,2)'));
+for(const file of ['popup/settings.html','sidepanel/panel.html'])assert(fs.readFileSync(file,'utf8').includes('Skip problem questions &amp; save issues'));
+console.log('PASS bounded saved issue view, safe activity links, no session tokens, text-only rendering, export and option locations');

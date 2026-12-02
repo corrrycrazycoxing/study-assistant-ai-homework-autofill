@@ -5,7 +5,7 @@
   const urls={chatgpt:'https://chatgpt.com/',gemini:'https://gemini.google.com/app',deepseek:'https://chat.deepseek.com/'};
   const names={chatgpt:'ChatGPT',gemini:'Gemini',deepseek:'DeepSeek'};
   const notes={mcgraw:'SmartBook, older Connect and the newer Connect MAP player. Journal worksheets and native choice/text fields are supported. Confidence and duplicate options apply only to SmartBook.',pearson:'Pearson MyLab numeric editor, choices and automatic checking/navigation.',canvas:'Canvas Classic quizzes; New Quizzes support is experimental. NotebookLM is preferred by default.',mindtap:'MindTap Aplia only. Auto grades and checks each problem, retrying incorrect attempts when another version is available.'};
-  const keys=['preferNotebook','pauseBeforeSubmit','showExplanation','randomConfidence','doubleCreditMode','replaceExisting','smoothScroll','includePictures'];
+  const keys=['preferNotebook','pauseBeforeSubmit','showExplanation','randomConfidence','doubleCreditMode','replaceExisting','smoothScroll','includePictures','includeInProgress','skipQuestionErrors'];
   let state={watchAutomation:false,platformMode:'auto',aiModel:'gemini',platformSettings:{},canvasOrigins:[],featureSettings:{}},editing='mcgraw',saveQueue=Promise.resolve(),revision=0,bookRevision=0;
   const prefs=()=>StudyConfig.preferences(state,editing);
   async function save(values,{throwOnError=false}={}){
@@ -37,6 +37,12 @@
     $('pacing-description').textContent=prefs().pacingMode==='normal'?'Instant Auto still waits for the AI answer and the website to save. It adds no review countdown.':prefs().pacingMode==='slow'?'Timed Auto is fully automatic: review during the countdown, then it enters the answer and continues on its own.':prefs().pacingMode==='human'?'Human pace asks AI for the time a person would need to read, work, enter and check this question. Each field gets its own share; calculation questions usually take minutes.':'Guided Answers shows the AI answer and explanation for the current question. You enter it yourself; no fields, checks or navigation are automated.';
     $('platform-extra-note').hidden=editing!=='pearson';$('check-map-feature').hidden=editing!=='mcgraw';$('grade-feature').hidden=editing!=='mindtap';$('smartbook-options').hidden=editing!=='mcgraw';$('confidence-feature').hidden=editing!=='mcgraw';$('double-feature').hidden=editing!=='mcgraw';$('canvas-site').hidden=editing!=='canvas';
     $('pause-feature').hidden=prefs().pacingMode==='review';$('showExplanation-feature').hidden=false;$('replace-feature').hidden=editing!=='mcgraw';
+    $('mindtap-in-progress-feature').hidden=editing!=='mindtap';
+    $('mindtap-skip-question-feature').hidden=editing!=='mindtap';
+    $('mindtap-auto-submit-feature').hidden=editing!=='mindtap';
+    $('autoSubmitAssignments').checked=editing==='mindtap'&&prefs().autoSubmitAssignments===true;
+    $('canvas-auto-submit-feature').hidden=editing!=='canvas';
+    $('autoSubmitQuiz').checked=editing==='canvas'&&prefs().autoSubmitQuiz===true;
     $('pause-label').textContent=editing==='mcgraw'?'Pause Before Submit':'Pause After Fill';
     $('pause-description').textContent=editing==='mcgraw'?'SmartBook: choose confidence manually. New Connect: review filled entries, then Resume Auto records and continues. Older Connect: Continue now resumes after filling.':'Pause before checking, saving or advancing. Resume Auto continues.';
   }
@@ -70,6 +76,8 @@
   for(const button of document.querySelectorAll('[data-model]'))button.onclick=async()=>{await save({aiModel:button.dataset.model});render();availability();};
   for(const button of document.querySelectorAll('[data-platform]'))button.onclick=()=>{editing=button.dataset.platform;render();notebooks();};
   for(const key of keys)$(key).onchange=async event=>{await platformSave({[key]:event.target.checked});if(key==='preferNotebook')notebooks();};
+  $('autoSubmitAssignments').onchange=async event=>{if(editing==='mindtap')await platformSave({autoSubmitAssignments:event.target.checked});};
+  $('autoSubmitQuiz').onchange=async event=>{if(editing==='canvas')await platformSave({autoSubmitQuiz:event.target.checked});};
   $('useSuggestedTime').onchange=async event=>{await pacingSave({useSuggestedTime:event.target.checked});render();};
   $('watchAutomation').onchange=async event=>{await save({watchAutomation:event.target.checked});render();};
   for(const button of document.querySelectorAll('[data-pacing-mode]'))button.onclick=async()=>{await pacingSave({pacingMode:button.dataset.pacingMode});render();};
@@ -133,6 +141,7 @@
       $('domain-status').textContent='Enabled for this active tab: '+u.hostname+'. Enable again after a reload or origin change.';
     }catch(error){$('domain-status').textContent=error.message;}
   };
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='sync'&&changes.platformSettings){state.platformSettings=changes.platformSettings.newValue||{};render();}});
   (async()=>{
     state={...state,...await chrome.storage.sync.get(['platformMode','featureSettings','aiModel','platformSettings','pacingSettings','canvasOrigins','watchAutomation'])};
     if(!Object.hasOwn(names,state.aiModel))state.aiModel='gemini';

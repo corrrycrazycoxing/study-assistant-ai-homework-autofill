@@ -6,7 +6,7 @@ function cancelAiPreparation(message,sender){
   if(!aiPreparation||!message||sender.id&&sender.id!==chrome.runtime.id)return;
   const panel=message.type==='studyStopAll'&&panelSender(sender);
   const source=sender.tab?.id===aiPreparation.tab&&sender.frameId===aiPreparation.frame&&(!aiPreparation.documentId||!sender.documentId||sender.documentId===aiPreparation.documentId);
-  if(panel||source&&(/^(?:mcgrawMap|pearson|canvas|mindtap)(?:Cancel|RunStop)$/.test(message.type)||message.type==='mcgrawCancel'))aiPreparation.cancelled=true;
+  if(panel||source&&(/^(?:mcgrawMap|pearson|canvas|mindtap)(?:Cancel|RunStop)$/.test(message.type)||message.type==='mcgrawCancel'||message.type==='hirevueCancel'))aiPreparation.cancelled=true;
 }
 async function finishAiPreparation(state){if(aiPreparation===state)aiPreparation=null;const {aiTabRecovery}=await chrome.storage.session.get('aiTabRecovery');if(aiTabRecovery?.id===state.id)await chrome.storage.session.remove('aiTabRecovery');}
 async function notifyAiRecovery(state,active){await chrome.tabs.sendMessage(state.tab,{type:'studyAiRecovery',id:state.id,active},{frameId:state.frame}).catch(()=>{});}
@@ -17,8 +17,18 @@ async function probeAiTab(tab,model){
   if(globalThis.StudyBuild?.id&&result&&result.buildId!==StudyBuild.id)return {ready:false,reason:'Disconnected',stale:true};
   return result||{ready:false,reason:'Disconnected'};
 }
-// Runs read-only in the AI page. Return booleans/reasons, never draft contents.
-function inspectAiReloadSafety(model){
+// Only the current AI request may register an exact draft fingerprint. No prompt
+// text is retained here, and ordinary user drafts are never registered.
+async function recordAiDraft(message,sender){
+  const {pending,aiOwnedDrafts={}}=await chrome.storage.session.get(['pending','aiOwnedDrafts']);
+  if(sender.id!==chrome.runtime.id||!pending||message.id!==pending.id||!fromAssistant(sender,pending)||!/^[0-9a-f]{64}$/.test(message.digest||''))return {received:false};
+  const entries=Object.entries(aiOwnedDrafts).filter(([,v])=>Date.now()-v.time<3600000).slice(-19);
+  await chrome.storage.session.set({aiOwnedDrafts:{...Object.fromEntries(entries),[sender.tab.id]:{id:pending.id,digest:message.digest,url:sender.url,documentId:sender.documentId,time:Date.now()}}});
+  return {received:true};
+}
+// Runs in the AI page. Clear only an unchanged, extension-owned stale draft;
+// return booleans/reasons, never draft contents. Never run during a pending send.
+async function inspectAiReloadSafety(model,owned){
   const providers={
     chatgpt:{input:'#prompt-textarea,[contenteditable="true"][data-composer-markdown][aria-label="Ask ChatGPT"]',stop:'button[data-testid="stop-button"]'},
     gemini:{input:'.ql-editor[contenteditable="true"]',stop:'.send-button.stop,button[aria-label="Stop response"]'},
@@ -30,9 +40,23 @@ function inspectAiReloadSafety(model){
   if([...document.querySelectorAll(provider.stop)].some(visible))return {safe:false,reason:'Generating answer'};
   const editors=[...document.querySelectorAll(provider.input)].filter(visible);
   if(!editors.length)return {safe:false,reason:'Sign in or wait for the prompt box'};
-  if(editors.some(e=>String('value'in e?e.value:e.textContent).trim()))return {safe:false,reason:'Unsent draft'};
   const attachments='file-preview,image-preview,file-upload-chip,.file-preview-container,.image-preview-container,[data-testid="file-thumbnail"],[data-testid^="attachment"],img[src^="blob:"]';
   if(editors.some(e=>[...(e.closest('input-area-v2,input-area,form,.input-area-container,.text-input-field,query-box')||e.parentElement).querySelectorAll(attachments)].some(visible)))return {safe:false,reason:'Unsent draft'};
+  const drafts=editors.filter(e=>String('value'in e?e.value:e.textContent).trim());
+  if(drafts.length){
+    if(drafts.length!==1||!owned||owned.url!==location.href||Date.now()-owned.time>3600000)return {safe:false,reason:'Unsent draft'};
+    const editor=drafts[0],value=String('value'in editor?editor.value:editor.textContent).replace(/\r\n/g,'\n').trim();
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+    if(digest!==owned.digest)return {safe:false,reason:'Unsent draft'};
+    // Recheck after the async hash so edits/generation cannot race deletion.
+    if(String('value'in editor?editor.value:editor.textContent).replace(/\r\n/g,'\n').trim()!==value||[...document.querySelectorAll(provider.stop)].some(visible)||[...(editor.closest('input-area-v2,input-area,form,.input-area-container,.text-input-field,query-box')||editor.parentElement).querySelectorAll(attachments)].some(visible))return {safe:false,reason:'Draft changed'};
+    editor.focus();
+    if('value'in editor){const prototype=editor.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(editor,'');}
+    else editor.replaceChildren();
+    editor.dispatchEvent(new Event('input',{bubbles:true}));
+    if(String('value'in editor?editor.value:editor.textContent).trim())return {safe:false,reason:'Unsent draft'};
+    return {safe:true,cleared:true};
+  }
   return {safe:true};
 }
 function sameAiService(tab,model){
@@ -40,10 +64,10 @@ function sameAiService(tab,model){
 }
 async function recoverAiTab(tab,model,state){
   guardAiPreparation(state);if(tab.frozen||!sameAiService(tab,model))return {ready:false,reason:'Open tab to resume'};
-  const {pending}=await chrome.storage.session.get('pending');
+  const {pending,aiOwnedDrafts={}}=await chrome.storage.session.get(['pending','aiOwnedDrafts']);
   if(pending&&[pending.ai,pending.formatter,pending.notebookTab].includes(tab.id))return {ready:false,reason:'Generating answer'};
   if(!tab.discarded){
-    const inspection=await boundedAiRead(chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},func:inspectAiReloadSafety,args:[model]}));
+    const inspection=await boundedAiRead(chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},func:inspectAiReloadSafety,args:[model,aiOwnedDrafts[tab.id]||null]}));
     guardAiPreparation(state);const result=inspection?.[0]?.result;
     if(!result?.safe)return {ready:false,reason:result?.reason||'Connection unavailable'};
   }

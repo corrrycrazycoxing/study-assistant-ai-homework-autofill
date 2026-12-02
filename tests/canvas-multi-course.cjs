@@ -35,12 +35,17 @@ const send=(type,values={},url=hub)=>ctx.canvasMcGrawCourse({type,...values},own
  result=await send('canvasCourseListReady',{},list(3));assert.equal(result.open,list(3)+'/7');
  await send('canvasCourseDetail',{title:'Chapter 3 Problems',canvasStatus:'submitted'},list(3)+'/7');
  result=await send('canvasCourseListReady',{},list(3));assert.equal(result.run.phase,'done');assert.equal(result.open,hub);assert.equal(updates.at(-1).url,hub);assert.equal(result.run.index,3);
+ assert(!((await send('canvasCourseState',{visible:true},list(3))).showFinale),'the departing assignments page cannot consume the finale');
+ assert(!((await send('canvasCourseState',{visible:false},hub)).showFinale),'a background tab keeps the finale pending');
+ assert.equal((await send('canvasCourseState',{visible:true},hub)).showFinale,true,'the returning owner sees the impact');
+ assert(!((await send('canvasCourseState',{visible:true},hub)).showFinale),'later polls and reloads cannot replay it');
  await send('canvasCourseStart',{courses:[course(1),course(2)]});session.canvasMcGrawCourse.updated=Date.now()-46000;
  await send('canvasCourseTimeout',{},list(1));assert.equal(session.canvasMcGrawCourse.scanIndex,1);assert.match(session.canvasMcGrawCourse.issues.at(-1).reason,/did not become ready/);
  await send('canvasCourseScan',{items:[]},list(2));assert.equal(session.canvasMcGrawCourse.phase,'done','all empty or unavailable courses return to hub without launching anything');
  await send('canvasCourseStart',{courses:[course(1)]});await send('canvasCourseStop',{},list(1));assert.equal((await send('canvasCourseScan',{items:[{title:'Work',url:list(1)+'/8'}]},list(1))).received,false,'Stop prevents later scans from launching work');
  await send('canvasCourseStart',{courses:[course(1)]});ctx.StudyBuild.id='updated';await send('canvasCourseState',{},list(1));assert.equal(session.canvasMcGrawCourse.phase,'done','a build change during a scan requests a new run rather than an invalid assignment review');
  ctx.StudyBuild.id='updated-again';await send('canvasCourseState',{},list(1));assert.equal(session.canvasMcGrawCourse.phase,'done','completed runs stay completed after reload');
+ assert(!((await send('canvasCourseState',{visible:true},hub)).showFinale),'a scan that stops on a build change cannot trigger impact');
  assert.equal(sent.length,0,'scanning and preference skips never start question automation');
  console.log('PASS multi-course selection guards, scoped scan, scored/overdue filtering, existing detail gates, course transitions, empty/timeout banking, Stop and dashboard return');
 })().catch(error=>{console.error(error);process.exitCode=1;});

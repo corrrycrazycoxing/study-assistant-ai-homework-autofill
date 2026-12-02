@@ -15,6 +15,16 @@ const state=(pageId,extra={})=>({pageId,buildId:'build-A',platform:'pearson',kin
  const before=JSON.stringify(storage.pageStates);r=await context.receivePageState({state:state('old',{buildId:'build-old'})},sender(3));assert.equal(r.stale,true);assert.equal(JSON.stringify(storage.pageStates),before,'stale report cannot replace the current page');
  r=await context.receivePageState({state:state('frame',{course:{label:'Assignment 2',total:8,done:1}})},sender(3));assert.equal(storage.pageStates['7:3'].course.done,1);
  r=await context.receivePageState({state:state('frame',{course:{label:'Bad',total:1,done:99}})},sender(3));assert.equal(storage.pageStates['7:3'].course,undefined);
+ const commands=[];
+ context.StudyConfig.allowed=()=>true;context.requireSetup=async()=>{};context.config=async()=>({});
+ context.chrome.tabs.sendMessage=async(...args)=>{commands.push(args);return {received:true};};
+ vm.runInContext(source.slice(source.indexOf('async function panelCommand'),source.indexOf('async function panelDraft')),context);
+ const command={tab:7,pageId:'frame',action:'quizSubmission',quizSubmission:{runId:'quiz-run',enabled:false}};
+ await assert.rejects(context.panelCommand(command),/invalid/);
+ storage.pageStates['7:3'].platform='canvas';
+ await assert.rejects(context.panelCommand({...command,quizSubmission:{runId:'quiz-run',enabled:'false'}}),/invalid/);
+ assert.equal((await context.panelCommand(command)).received,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))),[7,{type:'studyPageCommand',pageId:'frame',action:'quizSubmission',quizSubmission:{runId:'quiz-run',enabled:false}},{documentId:'doc-3'}]);
  // Probe production AI readiness, with current, old, missing and disconnected builds.
  const recovery=fs.readFileSync('background/ai-recovery.js','utf8');let response={ready:true,reason:'Ready',buildId:'build-A'};
  const ai={StudyBuild:{id:'build-A'},boundedAiRead:async op=>op,chrome:{tabs:{sendMessage:async()=>response}}};vm.createContext(ai);vm.runInContext(recovery.slice(recovery.indexOf('async function probeAiTab'),recovery.indexOf('// Runs read-only')),ai);

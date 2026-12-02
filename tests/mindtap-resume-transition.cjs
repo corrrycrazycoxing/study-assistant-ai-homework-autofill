@@ -9,14 +9,15 @@ assert(start>=0&&end>start,'resume transition wait helper should exist');
 
 async function exercise(resumed,initial,next,timeout=100){
   let root=initial;
-  const context={
+  const context={nextStepControl:()=>null,
     Date,
     running:true,
     generation:1,
     questionRoots:()=>root?[root]:[],
     snapshot:node=>node,
     action:()=>true,
-    editable:()=>true,
+    editable:()=>root?.editable!==false,
+    gradingResult:node=>({kind:node.result||''}),
     delay:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,2))),
     waitFor:async(read,mine,timeout)=>{
       const started=Date.now();
@@ -39,8 +40,11 @@ async function exercise(resumed,initial,next,timeout=100){
   assert.equal(await exercise({phase:'grade',lastTitle:'Question 1'},null,next,20),false,'grade recovery must not mistake a different problem for the graded one');
   assert.equal(await exercise({phase:'retry',lastTitle:'Question 1'},null,previous),true,'native retry transitions restore only the same titled problem with blank editable fields');
   assert.equal(await exercise({phase:'retry',lastTitle:'Question 1'},null,next,20),false,'retry cannot authorize another problem');
+  assert.equal(await exercise({phase:'advance',lastKey:'old'},null,{...next,unansweredFields:[],editable:false,result:'correct'}),true,'another completed correct result is a valid course navigation target');
+  assert.equal(await exercise({phase:'advance',lastKey:'old'},null,{...next,unansweredFields:[],editable:false,result:''},20),false,'unknown read-only results remain unconfirmed');
+  await assert.rejects(exercise({phase:'advance',lastKey:'old'},null,{...next,unansweredFields:[],manualGraph:true},100),/next question loaded.*not supported/,'loaded unsupported graphs are reported directly, without a false loading timeout');
   let root=previous;
-  const context={Date,running:true,generation:1,assignmentRun:false,assignmentOverview:()=>false,questionRoots:()=>root?[root]:[],snapshot:node=>node,action:()=>true,delay:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,2))),waitFor:async(read,mine,timeout)=>{const started=Date.now();while(context.running&&mine===context.generation){const value=await read();if(value)return value;if(Date.now()-started>timeout)throw Error('transition timed out');await context.delay(2);}throw Error('stopped');}};
+  const context={nextStepControl:()=>null,Date,running:true,generation:1,assignmentRun:false,courseRun:false,assignmentOverview:()=>false,questionRoots:()=>root?[root]:[],snapshot:node=>node,action:()=>true,delay:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,2))),waitFor:async(read,mine,timeout)=>{const started=Date.now();while(context.running&&mine===context.generation){const value=await read();if(value)return value;if(Date.now()-started>timeout)throw Error('transition timed out');await context.delay(2);}throw Error('stopped');}};
   vm.createContext(context);vm.runInContext(source.slice(start,end)+';this.waitForNextQuestion=waitForNextQuestion;',context);
   setTimeout(()=>{root=null;},4);setTimeout(()=>{root=next;},14);
   assert.equal(await context.waitForNextQuestion('old',1,100),'question','in-page navigation should wait through a temporary empty render');

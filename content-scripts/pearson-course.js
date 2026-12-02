@@ -3,6 +3,8 @@
   const path=location.pathname.toLowerCase();
   const list=path==='/student/doassignments.aspx'||/^\/courses\/\d+\/assignments\/?$/i.test(path),overview=path==='/student/overviewhomework.aspx',gate=path==='/student/dohomework.aspx';
   if(!list&&!overview&&!gate)return;
+  if(globalThis.__studyPearsonCourseAttached)return;
+  globalThis.__studyPearsonCourseAttached=true;
   if(globalThis.StudyCourseUI&&!await StudyCourseUI.enabled('pearson'))return;
   const embeddedCourse=window.top!==window;
   const embeddedList=list&&embeddedCourse;
@@ -35,6 +37,7 @@
   const eligible=text=>/^(?:Lesson Section|HW Section|Homework)(?=\b|\d)/i.test(text)&&!/(?:practice\s+exam|\bexam\b|\btest\b|\bquiz\b)/i.test(text);
   const rows=()=>[...document.querySelectorAll('tr')].flatMap(row=>[...row.querySelectorAll('a[href],a[onclick]')].filter(visible).map(link=>({link,title:clean(link.textContent),key:String(link.getAttribute('href')||link.getAttribute('onclick')||'').slice(0,600),row}))).filter(x=>eligible(x.title)&&/^javascript:doHomework\(\d+,/i.test(x.key));
   const items=()=>rows();
+  const entryDue=row=>{const raw=clean(row?.cells?.[0]?.innerText||row?.querySelector?.('td')?.textContent);return {dueAt:globalThis.StudyCourseDates?.parse(raw)||null,dueText:raw.slice(0,120)};};
   function parseScore(text){const matches=[...String(text||'').matchAll(/(\d+(?:\.\d+)?)\s*%/g)];return matches.length?Number(matches.at(-1)[1]):null;}
   async function readScore(entry){
     const id=entry.key.match(/^javascript:doHomework\((\d+),/i)?.[1];if(!id)return null;
@@ -69,7 +72,7 @@
     const scoredCount=counts.find(text=>/^Scored:\s*\d+$/.test(text));
     return /^0%\s*\(0\s+points\s+out\s+of\s+\d+\)/i.test(score)&&zeroResults&&(!scoredCount||scoredCount==='Scored: 0')&&(questions.length>0||media.length>0&&media.every(link=>scored(link)?.earned===0))&&questions.every(link=>scored(link)?.earned===0);
   }
-  let host,view,busy=false,reportId=null,launchGeneration=0;
+  let host,view,busy=false,reportId=null,launchGeneration=0,ownedDuePolicy=null;
   function panel(){
     if(host)return view;
     host=document.createElement('div');host.id='study-pearson-course';
@@ -81,7 +84,7 @@
     const canStart=()=>view.getElementById('ack-warning').checked&&(!list||StudyPearsonCourseUI.hasPace(view));
     view.getElementById('ack-warning').onchange=()=>{if(view.getElementById('ack-warning').checked)view.getElementById('review-notice').open=false;view.getElementById('go').disabled=!canStart();};
     StudyPearsonCourseUI.bindPace(view,()=>{view.getElementById('go').disabled=!canStart();});
-    view.getElementById('go').onclick=async()=>{const button=view.getElementById('go');if(busy)return;try{if(!view.getElementById('ack-warning').checked){status('Acknowledge the review warning before starting Course Mode.');return;}busy=true;const generation=++launchGeneration;button.disabled=true;if(list){const pace=StudyPearsonCourseUI.readPace(view);view.getElementById('review-notice').open=false;const available=items();if(!available.length)throw Error('No available homework or lesson links are visible.');const assignments=[],skippedAssignments=[];for(const [index,entry] of available.entries()){status('Checking score '+(index+1)+' of '+available.length+': '+entry.title,{value:index,max:available.length,label:'Checking assignment scores'});const score=await readScore(entry),assignmentId=entry.key.match(/^javascript:doHomework\((\d+),/i)?.[1]||'';if(generation!==launchGeneration)throw Error('Stopped.');if(score===0||score===null||view.getElementById('include-started').checked&&score<100)assignments.push({title:entry.title,key:entry.key,score});else skippedAssignments.push({title:entry.title,assignmentId,reason:'Already has a score'});}const result=await send('pearsonCourseStart',{useSavedHistory:!view.getElementById('retry-saved').checked,assignments,skippedAssignments,pace,includeStarted:view.getElementById('include-started').checked,skipReviewPause:view.getElementById('skip-pause').checked});if(!result?.received)throw Error(result?.error||'Could not start.');await listReady();}else await overviewReady();}catch(error){status(error.message);}finally{busy=false;button.disabled=!canStart();}};
+    view.getElementById('go').onclick=async()=>{const button=view.getElementById('go');if(busy)return;try{if(!view.getElementById('ack-warning').checked){status('Acknowledge the review warning before starting Course Mode.');return;}busy=true;const generation=++launchGeneration;button.disabled=true;if(list){const pace=StudyPearsonCourseUI.readPace(view);view.getElementById('review-notice').open=false;const available=items();if(!available.length)throw Error('No available homework or lesson links are visible.');const assignments=[],skippedAssignments=[];for(const [index,entry] of available.entries()){status('Checking score '+(index+1)+' of '+available.length+': '+entry.title,{value:index,max:available.length,label:'Checking assignment scores'});const score=await readScore(entry),assignmentId=entry.key.match(/^javascript:doHomework\((\d+),/i)?.[1]||'';if(generation!==launchGeneration)throw Error('Stopped.');const due=entryDue(entry.row),dateOK=!ownedDuePolicy||StudyCourseDates.allowed(due.dueAt,ownedDuePolicy);if(dateOK&&(score===0||score===null||view.getElementById('include-started').checked&&score<100))assignments.push({title:entry.title,key:entry.key,score,...due});else skippedAssignments.push({title:entry.title,assignmentId,reason:dateOK?'Already has a score':'Outside selected due-date period or date unknown'});}const result=await send('pearsonCourseStart',{useSavedHistory:!view.getElementById('retry-saved').checked,assignments,skippedAssignments,pace,includeStarted:view.getElementById('include-started').checked,skipReviewPause:view.getElementById('skip-pause').checked});if(!result?.received)throw Error(result?.error||'Could not start.');await listReady();}else await overviewReady();}catch(error){status(error.message);}finally{busy=false;button.disabled=!canStart();}};
     view.getElementById('forget-history').onclick=async()=>{try{await send('pearsonCourseForgetHistory');status('Saved course scans cleared. The next run checks assignments again.');}catch(error){status(error.message);}};
     view.getElementById('review-report').onclick=()=>restoreReview(true);
     view.getElementById('stop').onclick=async()=>{launchGeneration++;await send('pearsonCourseStop').catch(()=>{});await restoreReview();status('Stopped.');view.getElementById('go').hidden=false;view.getElementById('stop').hidden=true;view.getElementById('pace').hidden=!list;view.getElementById('course-speed-setup').hidden=false;StudyPearsonCourseUI.queueProgress(view,null);};
@@ -113,6 +116,7 @@
     if(!state?.received){status(items().length+' clickable homework/lesson assignments. Go checks each one and runs only those Pearson shows as not started.');await restoreReview();return;}
     view.getElementById('pace').hidden=true;view.getElementById('course-speed-setup').hidden=true;view.getElementById('include-started-wrap').hidden=true;view.getElementById('review-notice').open=false;
     if(state.phase==='done'){
+      ownedDuePolicy=null;
       status('Course run finished. Review the course scores.',{value:state.total,max:state.total,label:'Assignments processed'});view.getElementById('go').hidden=true;view.getElementById('stop').hidden=true;
       await restoreReview();
       return;
@@ -209,8 +213,49 @@
     }
   }
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+    if(message?.type==='canvasExperimentalStopNative'&&sender.id===chrome.runtime.id&&message.platform==='pearson'){
+      launchGeneration++;send('pearsonCourseStop').then(()=>reply({received:true}));return true;
+    }
+    if(message?.type==='canvasExperimentalStartNative'&&sender.id===chrome.runtime.id&&message.platform==='pearson'&&list){
+      (async()=>{
+        const allowed=await send('canvasWorkflowAuthorize',{platform:'pearson',runId:message.runId});
+        if(!allowed?.received)throw Error('The experimental workflow is no longer active.');
+        const button=view?.getElementById('go');
+        if(!button)throw Error('Open the Pearson assignment list and retry.');
+        const preferences=StudyConfig.preferences(await chrome.storage.sync.get(null),'pearson');
+        if(!['normal','slow','human'].includes(preferences.pacingMode))throw Error('Choose an Auto speed before starting this workflow.');
+        if(typeof allowed.includeStarted==='boolean')view.getElementById('include-started').checked=allowed.includeStarted;
+        const available=items();
+        if(!available.length&&!document.querySelector('table'))throw Error('Pearson’s assignment list is still loading. Retry the assignment check once it is visible.');
+        const assignments=[];
+        for(const entry of available){
+          const score=await readScore(entry);
+          const due=entryDue(entry.row);assignments.push({id:entry.key.match(/^javascript:doHomework\((\d+),/i)?.[1]||'',title:entry.title,status:score===null?'Unscored':score+'%',...due,completed:score===100,eligible:(!allowed.duePolicy||StudyCourseDates.allowed(due.dueAt,allowed.duePolicy))&&(score===null||score===0||view.getElementById('include-started').checked&&score<100)});
+        }
+        // Inventory metadata includes completed/unavailable rows; only verified
+        // available homework links can be eligible for the existing runner.
+        const seenRows=new Set(available.map(entry=>entry.row));
+        for(const row of document.querySelectorAll('tr')){
+          if(seenRows.has(row))continue;
+          const heading=row.querySelector('th[scope="row"],th,[role="rowheader"]');
+          const title=clean(heading?.innerText||heading?.textContent).replace(/^(?:Homework|Test|Quiz)\s+(?=\S)/i,'');
+          if(!title||!row.querySelector('td'))continue;
+          assignments.push({id:'',title,status:eligible(title)?'Unavailable':'Manual review',...entryDue(row),eligible:false});
+        }
+        const authorized=await send('canvasWorkflowAuthorize',{platform:'pearson',runId:message.runId});
+        if(!authorized?.received)throw Error('The experimental workflow was stopped.');
+        const report={checked:true,totalAssignments:assignments.length,assignments};
+        if(message.checkOnly)return {...report,started:false};
+        ownedDuePolicy=allowed.duePolicy||null;
+        view.getElementById('course-pace').value=preferences.pacingMode;
+        view.getElementById('course-human-speed').value=preferences.humanSpeed;
+        view.getElementById('ack-warning').checked=true;button.disabled=false;
+        await button.onclick();
+        return {...report,started:view.getElementById('go').hidden,error:view.getElementById('state').textContent};
+      })().then(reply,error=>reply({started:false,error:error.message}));return true;
+    }
     if(message?.type==='pearsonCourseProgress'){reply({received:true});status(message.text,message.progress);return;}
-    if(message?.type==='pearsonCourseStopped'){launchGeneration++;reply({received:true});status('Course Auto stopped.');view.getElementById('stop').hidden=true;view.getElementById('go').hidden=false;return;}
+    if(message?.type==='pearsonCourseStopped'){ownedDuePolicy=null;launchGeneration++;reply({received:true});status('Course Auto stopped.');view.getElementById('stop').hidden=true;view.getElementById('go').hidden=false;return;}
     if(message?.type==='pearsonCourseReturnToList'&&(overview||gate||list)){
       let target;try{target=new URL(message.url);}catch{reply({received:false});return;}
       if(target.origin!==location.origin||!(target.pathname.toLowerCase()==='/student/doassignments.aspx'||/^\/courses\/\d+\/assignments\/?$/i.test(target.pathname))){reply({received:false});return;}

@@ -18,12 +18,26 @@
   };
   let active = null;
   function clear() { if(active){clearTimeout(active.timer);clearInterval(active.fallback);active.observer?.disconnect();active.sendObserver?.disconnect();active.sendCancel?.();}active=null; }
+  async function ownDraft(request,prompt){
+    request.prompt=prompt;const value=prompt.replace(/\r\n/g,'\n').trim();
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+    const result=await chrome.runtime.sendMessage({type:'assistantDraft',id:request.id,digest});
+    if(!result?.received)throw Error('The chatbot request is no longer current.');
+    if(active!==request)throw Error('Request cancelled.');
+  }
+  function discardDraft(request){
+    const editor=request?.editor;
+    if(!editor||busy()||StudyImageUpload.hasDraft(editor)||inputText(editor)!==request.prompt?.trim())return;
+    if('value'in editor){const prototype=editor.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(editor,'');}
+    else editor.replaceChildren();
+    editor.dispatchEvent(new Event('input',{bubbles:true}));
+  }
   function sendButton(request){
     return new Promise((resolve,reject)=>{
       let done=false;
       const finish=(button,error)=>{if(done)return;done=true;clearTimeout(timeout);request.sendObserver?.disconnect();request.sendCancel=null;error?reject(error):resolve(button);};
       const check=()=>{if(active!==request)return finish(null,Error('Request cancelled.'));const button=find(config.send);if(button)finish(button);};
-      const timeout=setTimeout(()=>finish(null,Error('AI send button was not found or is disabled. You can send the inserted prompt manually.')),4000);
+      const timeout=setTimeout(()=>finish(null,Object.assign(Error('AI send button did not become ready.'),{retryable:true})),4000);
       request.sendCancel=()=>finish(null,Error('Request cancelled.'));
       request.sendObserver=new MutationObserver(check);request.sendObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true});check();
     });
@@ -76,6 +90,7 @@
     const request={id:message.id,started:Date.now(),baseline:new Map(nodes().map(n=>[n,n.textContent])),timer:null};
     active=request;request.phase=message.image?'Uploading picture':'Sending prompt';
     const prompt=message.prompt+'\n\nAlso include the top-level key "requestId" with this exact string: '+JSON.stringify(message.id)+'.';
+    request.editor=editor;
     try {
       if(message.image)await StudyImageUpload.attach(message.image,editor,()=>active===request);
       if(active!==request)throw Error('Request cancelled.');
@@ -88,15 +103,19 @@
         if (!document.execCommand('insertText',false,prompt)) editor.replaceChildren(Object.assign(document.createElement('p'),{textContent:prompt}));
       }
       editor.dispatchEvent(new Event('input',{bubbles:true}));
+      // Rich-text composers split lines into blocks; fingerprint their actual
+      // rendered text so normalization is not mistaken for a user edit.
+      await ownDraft(request,inputText(editor));
       const button=await sendButton(request);
       if (active!==request) throw Error('Request cancelled.');
-      watch(request);button.click();request.phase='Generating answer';
+      if(inputText(editor)!==request.prompt)throw Error('The chatbot draft changed. Existing text was preserved.');
+      watch(request);request.clicked=true;button.click();request.phase='Generating answer';
       return {received:true};
-    } catch(error) { if(active===request)clear(); throw error; }
+    } catch(error) { if(active===request){discardDraft(request);clear();}error.retryable=error.retryable===true&&!request.clicked&&!message.image;throw error; }
   }
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if (message.type==='assistantReady') { const editor=input();const reason=active?active.phase:!editor?'Sign in or reload':busy()?'Generating answer':inputText(editor)||StudyImageUpload.hasDraft(editor)?'Unsent draft':'Ready';reply({buildId:globalThis.StudyBuild?.id,ready:reason==='Ready',reason,model:location.hostname}); return; }
-    if (message.type==='cancelQuestion') { if(active?.id===message.id)clear();reply({received:true});return; }
-    if (message.type==='receiveQuestion') { send(message).then(reply,error=>reply({received:false,error:error.message}));return true; }
+    if (message.type==='cancelQuestion') { if(active?.id===message.id){discardDraft(active);clear();}reply({received:true});return; }
+    if (message.type==='receiveQuestion') { send(message).then(reply,error=>reply({received:false,error:error.message,retryable:error.retryable===true}));return true; }
   });
 })();

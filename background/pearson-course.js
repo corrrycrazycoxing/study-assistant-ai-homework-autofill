@@ -1,6 +1,6 @@
 // Keep only navigation/review metadata, never answers or source material.
 function pearsonCourseReportKey(url){const parsed=new URL(url);return parsed.origin+parsed.pathname.toLowerCase().replace(/\/$/,'')+'|'+(parsed.searchParams.get('courseId')||parsed.searchParams.get('courseID')||'');}
-const pearsonCourseScanRevision='3-described-followup';
+const pearsonCourseScanRevision='4-connection-recovery';
 const pearsonCourseBankKey=(url,id)=>pearsonCourseReportKey(url)+'|'+id;
 async function rememberPearsonCourseScan(run,message){
   const assignment=run.assignments[run.index],id=run.assignmentId;if(!assignment||!id)return;
@@ -15,7 +15,7 @@ async function rememberPearsonCourseScan(run,message){
 async function savePearsonCourseReport(run,stopped=false){
   const {pearsonCourseReports={}}=await chrome.storage.local.get('pearsonCourseReports');
   const key=pearsonCourseReportKey(run.listUrl),existing=pearsonCourseReports[key];
-  const report={id:run.reportId,time:Date.now(),dismissed:stopped||existing?.id===run.reportId&&existing.dismissed===true,stopped,questions:run.skippedQuestions||[],assignments:run.skippedAssignments||[],media:run.pendingMediaAssignments||[]};
+  const report={id:run.reportId,time:Date.now(),dismissed:stopped||existing?.id===run.reportId&&existing.dismissed===true,stopped,total:run.assignments?.length||0,processed:run.index||0,confirmedAnswers:run.confirmedCounts?Object.values(run.confirmedCounts).filter(Number.isSafeInteger).reduce((a,b)=>a+b,0):null,attention:run.attention||null,questions:run.skippedQuestions||[],assignments:run.skippedAssignments||[],media:run.pendingMediaAssignments||[]};
   const entries=Object.entries({...pearsonCourseReports,[key]:report}).sort((a,b)=>b[1].time-a[1].time).slice(0,8);
   await chrome.storage.local.set({pearsonCourseReports:Object.fromEntries(entries)});
 }
@@ -67,6 +67,8 @@ async function pearsonCourseMessage(message,sender){
     if(!isListPath(url.pathname)||!Array.isArray(message.assignments)||message.assignments.length>100||message.assignments.some(a=>typeof a?.title!=='string'||a.title.length>180||!/^(?:Lesson Section|HW Section|Homework)(?=\b|\d)/i.test(a.title)||/\b(?:exam|test|quiz)\b/i.test(a.title)||typeof a.key!=='string'||!/^javascript:doHomework\(\d+,/i.test(a.key)||a.key.length>600))throw Error('Choose available homework or lesson assignments from the Pearson list.');
     let pace=null;
     if(message.pace!==undefined){if(!['normal','slow','human'].includes(message.pace?.pacingMode)||!['faster','typical','deliberate'].includes(message.pace?.humanSpeed))throw Error('Choose a valid Course Auto speed.');pace={pacingMode:message.pace.pacingMode,humanSpeed:message.pace.humanSpeed};}
+    const {canvasExperimentalRun:workflow}=await chrome.storage.session.get('canvasExperimentalRun');
+    const duePolicy=workflow?.tab===sender.tab.id&&workflow.platform==='pearson'&&['starting','native'].includes(workflow.phase)?workflow.duePolicy:null;
     const skippedAssignments=Array.isArray(message.skippedAssignments)?message.skippedAssignments.filter(item=>typeof item?.title==='string'&&item.title.length<=180&&typeof item.reason==='string'&&item.reason.length<=180).slice(0,100).map(item=>({title:item.title,reason:item.reason,assignmentId:/^\d{1,12}$/.test(String(item.assignmentId||''))?String(item.assignmentId):''})):[];
     if(!message.assignments.length&&!skippedAssignments.length)throw Error('No available homework or lesson assignments were found.');
     // Keep the outer course shell when the assignments list lives in its iframe.
@@ -75,6 +77,7 @@ async function pearsonCourseMessage(message,sender){
     try{const outer=new URL(sender.tab.url);if(outer.origin==='https://mylabmastering.pearson.com'&&/^\/courses\/\d+\/menu\//i.test(outer.pathname))returnUrl=outer.href;}catch{}
     const {pearsonCourseBank={}}=await chrome.storage.local.get('pearsonCourseBank'),assignments=[],bankedQuestions=[];
     for(const item of message.assignments){
+      if(duePolicy&&globalThis.StudyCourseDates&&!StudyCourseDates.allowed(item.dueAt,duePolicy)){skippedAssignments.push({title:item.title,reason:'Outside selected due-date period or date unknown',assignmentId:''});continue;}
       const id=item.key.match(/^javascript:doHomework\((\d+),/i)?.[1],cached=pearsonCourseBank[pearsonCourseBankKey(url.href,id)];
       const score=typeof item.score==='number'&&Number.isFinite(item.score)&&item.score>=0&&item.score<=100?item.score:null;
       const unchanged=cached&&cached.title===item.title&&(score===null||cached.score===null||score===cached.score);
@@ -274,6 +277,7 @@ async function pearsonCourseMessage(message,sender){
   }
   if(message.type==='pearsonCoursePlayerDone'){
     if(run.phase!=='player'||sender.tab.id!==run.playerTab||sender.frameId!==run.playerFrame||run.playerDocumentId&&sender.documentId!==run.playerDocumentId)return {received:false};
+    if(Number.isSafeInteger(message.count)&&message.count>=0&&message.count<=10000){run.confirmedCounts??={};run.confirmedCounts[run.assignmentId]=message.count;}
     run.phase='verify';run.returnAfterSave=true;run.saveClicked=false;await save(run);
     const saved=await chrome.tabs.sendMessage(run.playerTab,{type:'pearsonCourseSave',skipUnchecked:message.skipUnchecked===true},{frameId:run.playerFrame}).catch(error=>({received:false,error:error.message}));
     if(saved?.received&&saved.saveClicked===true){run.saveClicked=true;await save(run);return {received:true};}
@@ -285,9 +289,11 @@ async function pearsonCourseMessage(message,sender){
     return {received:true,attention:true,error};
   }
   if(message.type==='pearsonCoursePlayerBlocked'){
-    if(run.phase!=='player'||sender.tab.id!==run.playerTab)return {received:false};
-    run.phase='attention';await save(run);
-    await chrome.tabs.sendMessage(run.tab,{type:'pearsonCourseAttention'},{frameId:run.frame}).catch(()=>{});
+    if(run.phase!=='player'||sender.tab.id!==run.playerTab||sender.frameId!==run.playerFrame||run.playerDocumentId&&sender.documentId!==run.playerDocumentId)return {received:false};
+    if(Number.isSafeInteger(message.count)&&message.count>=0&&message.count<=10000){run.confirmedCounts??={};run.confirmedCounts[run.assignmentId]=message.count;}
+    run.attention={title:run.assignments[run.index]?.title||'Assignment',assignmentId:run.assignmentId,reason:String(message.reason||'Auto stopped before completion. Review the current question.').slice(0,400)};
+    run.phase='attention';await save(run);await savePearsonCourseReport(run);
+    await chrome.tabs.sendMessage(run.tab,{type:'pearsonCourseAttention',reason:run.attention.reason},{frameId:run.frame}).catch(()=>{});
     return {received:true};
   }
   return {received:false};

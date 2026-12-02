@@ -81,6 +81,10 @@ assert.throws(()=>api.validateCurvePlan([{...plan[0],scenario:2},...plan.slice(1
  assert.equal(api.shiftAnswerTarget(root,[earlier,svg],answerPrompt)?.svg,svg,'only the graph after the local adjustment instruction is an answer');
  const duplicate={...instruction};assert.equal(api.shiftAnswerTarget({querySelectorAll:()=>[instruction,duplicate]},[svg],answerPrompt),null,'ambiguous graph instructions require manual review');
  const oldClosest=svg.closest;svg.closest=()=>({});assert.equal(api.shiftAnswerTarget(root,[svg],answerPrompt),null,'calculator exhibits are never shift answers');svg.closest=oldClosest;
+ const marketPrompt='Now show the change in the market for older gaming consoles that is consistent with the following statement.';
+ assert.equal(api.inspectShiftAnswer(svg,marketPrompt)?.mode,'curve-answer','current market-change wording uses the existing curve adapter');
+ const emphasized={...instruction,textContent:marketPrompt,children:[{textContent:marketPrompt}],contains:()=>false};
+ assert.equal(api.shiftAnswerTarget({querySelectorAll:()=>[emphasized]},[earlier,svg],marketPrompt)?.svg,svg,'a complete italic instruction is not discarded because its em child repeats the text');
  const beforeAnswer=drops.length,placed=await api.applyCurveAnswer(graded,[plan[0]],()=>true);
  assert.equal(placed.completed,1);assert.equal(drops.length,beforeAnswer+1,'graded graph is shifted once and never reset');assert(offsets.Supply>0);assert.equal(offsets.Demand,0);
  assert(api.curvesMatch(api.inspectCurveChart(graded),placed.placed));

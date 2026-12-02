@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const session={},clone=value=>value===undefined?undefined:structuredClone(value);
+const c={URL,Date,chrome:{storage:{session:{get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,clone(session[key])])),set:async values=>Object.assign(session,clone(values)),remove:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])delete session[key];}}},tabs:{sendMessage:async()=>({received:true})}}};
+vm.createContext(c);for(const file of ['shared/mindtap-course.js','background/mindtap-course.js'])vm.runInContext(fs.readFileSync(file,'utf8'),c);
+const outer='https://ng.cengage.com/static/nb/ui/evo/index.html?deploymentId=123&id=1001',host={url:outer,frameId:0,documentId:'host',tab:{id:7,url:outer}},base='https://aplia.apps.ng.cengage.com/af/servlet/quiz?ctx=course-a&quiz_action=',overview={url:base+'showContents',frameId:4,documentId:'overview-document',tab:{id:7,url:outer}},guid='Q123456789',href=base+'takeQuiz&quiz_probGuid='+guid,question={...overview,url:href,documentId:'question-document'};
+const send=(type,sender=overview,extra={})=>c.mindtapCourseMessage({type,...extra},sender);
+const setup=async()=>{await send('mindtapCourseStart',host,{assignments:[{id:'1001',title:'Homework',category:'apply',visible:true,gradeable:true,assessment:true,status:'Not started'}]});assert.equal((await send('mindtapCourseReady')).start,true);};
+(async()=>{
+ await setup();assert.equal((await send('mindtapCourseReady',question)).start,false,'a saved course alone cannot start an arbitrary question after refresh');
+ assert.equal((await send('mindtapCourseQuestionLaunch',{...overview,documentId:'another-document'},{href})).received,false,'only the initially authorized overview document may arm the first question');
+ assert.equal((await send('mindtapCourseQuestionLaunch',overview,{href:href.replace('course-a','foreign')})).received,false);
+ assert.equal((await send('mindtapCourseQuestionLaunch',overview,{href:'https://evil.example/'})).received,false);
+ assert.equal((await send('mindtapCourseQuestionLaunch',overview,{href})).received,true);
+ assert.equal((await send('mindtapCourseQuestionLaunch',overview,{href})).received,false,'overview permission is one-use');
+ assert.equal((await send('mindtapCourseReady',{...question,url:href.replace(guid,'Q987654321')})).start,false);
+ assert.equal((await send('mindtapCourseReady',{...question,frameId:5})).start,false);
+ assert.equal((await send('mindtapCourseReady',question)).start,true,'the exact first native navigation starts Course Auto without requiring an existing answer run');
+ assert.equal((await send('mindtapCourseReady',question)).start,false,'refresh cannot replay the launch permission');
+ await send('mindtapCourseStop',host);assert.equal((await send('mindtapCourseReady',question)).received,false,'Stop revokes all pending launches');
+ await setup();await send('mindtapCourseQuestionLaunch',overview,{href});session.mindtapCourse.questionLaunch.time=Date.now()-90001;assert.equal((await send('mindtapCourseReady',question)).start,false,'expired launch is a pause, not an automatic start');
+ console.log('PASS MindTap initial overview-to-question handoff: exact target, document/frame/context ownership, one-use launch, refresh pause, expiry and Stop');
+})().catch(error=>{console.error(error);process.exitCode=1;});

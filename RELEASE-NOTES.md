@@ -1,11 +1,11 @@
-Study Assistant 2.9.0
+Study Assistant 3.0.0
 
-Canvas Course Auto finds missing Classic quizzes using Canvas assignment records, including missing work with a recorded zero. The read-only inventory shows the assignment types in each course and lets you choose what Course Auto can open. Use **Only past-due assignments** to limit the run to overdue work or **Retry saved issues** to give previously skipped assignments another try. Empty runs show the reason in the review report.
+Course Auto now brings Canvas and directly added publisher courses into one inventory and upcoming-work agenda. Limit a run to work due today, this week or a custom date range. Proactive scans and opt-in experimental workflows can discover publisher launch paths and linked syllabus information before a run.
 
-Canvas Quiz Auto can prepare the matched reading before starting, shows the selected pace, adjusts optional delays to the visible quiz timer, and submits supported Classic quizzes after its completeness checks pass. It waits for Canvas to confirm submission before advancing a course run. Idle NotebookLM tabs used by the quiz close after confirmation. Deletion of extension-created notebooks after submission or at the NotebookLM limit is optional.
+MindTap gains more graph and field integrations, question-type discovery and saved question/part receipts. Use **Skip question & save issue** for one blocked question, or enable **Skip problem questions & save issues** in Controls, Settings or the side panel. The remaining questions continue; assignments with unresolved skips stay unsubmitted. Completed MindTap course assignments can optionally be submitted after verified full scores. Canvas quiz auto-submit is a separate option.
 
-Settings offers independent switches for each platform, Course Auto panel, and the Canvas quiz overview panel. Supported SmartBook ordering questions use the question's keyboard controls and verify the order before continuing.
+Shared panels support smooth dragging and saved corner positions. Compact controls, launch animations, course progress, persistent reports and owned-tab cleanup make long runs easier to follow. This release also fixes unexpected Canvas navigation, stale course restarts, publisher handoffs, Pearson recovery/save behavior, MindTap scrolling drags and duplicate reload panels, plus Connect/SmartBook controls.
 
-The repository regression suite and installable ZIP checks passed. These checks simulate the new Canvas and NotebookLM flows. Live end-to-end verification remains pending.
+Verification: repository regressions, syntax, deterministic build and package allowlist checks pass. Local browser rehearsals cover manual/automatic question skipping, empty checkbox answers, independent market shifts and scrolling graph placement. Native MindTap point placement was checked without grading or submission. Full live completion across all sites, experimental workflows and question types is not claimed.
 
-Extract `study-assistant-2.9.0.zip`, load **Study-Assistant-2.9.0** in Chrome, and refresh Canvas and connected AI tabs.
+Install: extract **study-assistant-3.0.0.zip**, open **chrome://extensions**, enable Developer mode and load the extracted **Study-Assistant-3.0.0** folder containing manifest.json. Reload the extension and assignment/course/chatbot tabs after updating. Save or review unsaved work before refreshing. GitHub does not replace a locally unpacked installation automatically.

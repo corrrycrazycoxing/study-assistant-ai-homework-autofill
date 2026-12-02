@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('content-scripts/mheducation.js','utf8');
+const helper=source.slice(source.indexOf('function readMcGrawGradedResult(){'),source.indexOf('function pauseForManualMatchingAndResume('));
+function fixture(){
+ let now=1000,clicks=0,asked=0,checks=0,fail=false,held=null,root;
+ const notices=[];
+ const marker={isConnected:true,getClientRects:()=>[{}],closest:()=>null};
+ const next={isConnected:true,disabled:false,hidden:false,textContent:'Next Question',getClientRects:()=>[{}],closest:()=>null,getAttribute:()=>null,click:()=>{clicks++;}};
+ root={key:'current',graded:true,querySelector:selector=>selector==='.forced-learning'?null:root.graded?marker:null};
+ let buttons=[next];
+ const c={smartbookCompletionProof:()=>false,Date:{now:()=>now},isAutomating:true,legacyEpoch:7,unifiedRequestId:null,pauseBeforeSubmit:false,doubleCreditMode:false,waitingForDuplicateCompletion:false,resultTransitionActive:null,resultWatchKey:'',resultWatchSince:0,resultRecoveryStatus:'',document:{querySelector:()=>root,querySelectorAll:()=>buttons},getQuestionSignature:node=>node.key,checkForCorrectAnswer:()=>checks++,waitForMcGrawNextQuestion:async()=>{if(held)await held.promise;if(fail)throw Error('Next timeout');return true;},checkForNextStep:async()=>{assert.equal(c.resultTransitionActive,null,'the transition lock is released before restarting question flow');asked++;root.graded=false;},handleProcessResponseError:()=>{c.isAutomating=false;},StudyMonitor:{report(){},notice:text=>notices.push(text)}};
+ vm.createContext(c);vm.runInContext(helper,c);
+ return {c,next,marker,root,notices,clock:ms=>now+=ms,counts:()=>({clicks,asked,checks}),fail:()=>{fail=true;},buttons:value=>{buttons=value;},hold:()=>{let release;const promise=new Promise(resolve=>release=resolve);held={promise,release};return release;}};
+}
+(async()=>{
+ const good=fixture();await good.c.recoverStalledMcGrawResult();good.clock(5900);await good.c.recoverStalledMcGrawResult();assert.equal(good.counts().clicks,0);good.clock(100);await good.c.recoverStalledMcGrawResult();assert.deepEqual(good.counts(),{clicks:1,asked:1,checks:1});await good.c.recoverStalledMcGrawResult();assert.equal(good.counts().clicks,1,'a fresh question cannot be skipped by a repeated recovery tick');
+ for(const flag of ['pauseBeforeSubmit','doubleCreditMode','waitingForDuplicateCompletion']){const f=fixture();f.c[flag]=true;await f.c.recoverStalledMcGrawResult();f.clock(20000);await f.c.recoverStalledMcGrawResult();assert.equal(f.counts().clicks,0,flag);}
+ for(const key of ['stopped','request','missing-marker','hidden-marker','disabled-next','hidden-next','ambiguous-next']){const f=fixture();if(key==='stopped')f.c.isAutomating=false;if(key==='request')f.c.unifiedRequestId='pending';if(key==='missing-marker')f.root.graded=false;if(key==='hidden-marker')f.marker.getClientRects=()=>[];if(key==='disabled-next')f.next.disabled=true;if(key==='hidden-next')f.next.getClientRects=()=>[];if(key==='ambiguous-next')f.buttons([f.next,{...f.next}]);await f.c.recoverStalledMcGrawResult();f.clock(20000);await f.c.recoverStalledMcGrawResult();assert.equal(f.counts().clicks,0,key);}
+ const changed=fixture();assert.equal(await changed.c.advanceMcGrawGradedResult('different',7),false);assert.equal(await changed.c.advanceMcGrawGradedResult('current',6),false);assert.equal(changed.counts().clicks,0);
+ const concurrent=fixture(),release=concurrent.hold();const first=concurrent.c.advanceMcGrawGradedResult('current',7);assert.equal(await concurrent.c.advanceMcGrawGradedResult('current',7),false);await concurrent.c.recoverStalledMcGrawResult();assert.equal(concurrent.counts().clicks,1,'the normal path and watchdog share one navigation lock');concurrent.c.isAutomating=false;release();await first;assert.equal(concurrent.counts().asked,0,'Stop cancels continuation after an outstanding Next wait');
+ const timeout=fixture();timeout.fail();await timeout.c.recoverStalledMcGrawResult();timeout.clock(6001);await timeout.c.recoverStalledMcGrawResult();assert.equal(timeout.c.isAutomating,false);assert.equal(timeout.notices.length,1);await timeout.c.recoverStalledMcGrawResult();assert.equal(timeout.counts().clicks,1,'failed recovery stops instead of clicking forever');
+ // Exercise the actual bounded native Next waiter, not a mirror of its retry count.
+ const bounded=fixture();let retryClicks=0,ticks=0;const retry={click:()=>retryClicks++,disabled:false,hidden:false};const waitCode=source.slice(source.indexOf('function waitForMcGrawNextQuestion('),source.indexOf('function readMcGrawGradedResult(){'));
+ Object.assign(bounded.c,{setTimeout:fn=>{ticks++;queueMicrotask(fn);},document:{querySelectorAll:()=>[],querySelector:selector=>selector==='.probe-container'?{querySelector:()=>({})}:selector==='.next-button'?retry:null}});vm.runInContext(waitCode,bounded.c);await assert.rejects(bounded.c.waitForMcGrawNextQuestion('current',7),/several Next attempts/);assert.equal(retryClicks,5);assert.equal(ticks,29);
+ console.log('PASS SmartBook result self recovery: stable result, no double requests, bounded Next retries, pending AI, pause, Stop, ambiguity and stale generations');
+})().catch(error=>{console.error(error);process.exitCode=1;});

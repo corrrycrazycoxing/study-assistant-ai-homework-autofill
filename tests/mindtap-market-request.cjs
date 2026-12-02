@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('content-scripts/mindtap.js','utf8'),nodes=new Map(),messages=[];
+const c={settings:{pacingMode:'normal',includePictures:false},pending:null,answer:null,correction:null,running:false,entryStarted:false,timer:null,editable:()=>true,crypto:{randomUUID:()=> 'markets'},StudyConfig:{clearPreview(){}},StudySecurity:{redact:v=>v},ui:{getElementById:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);}},say(){},setTimeout:()=>1,StudyMedia:{capture:()=>{throw Error('No screenshot needed');}},chrome:{runtime:{sendMessage:async m=>{messages.push(m);return {received:true};}}}};
+vm.createContext(c);vm.runInContext(source.slice(source.indexOf('  async function request('),source.indexOf('  const pacer=')),c);
+const field={key:'graph',kind:'graph',label:'Shift the answer curve'},graph={mode:'curve-answers',referenceData:[{scenario:1,instruction:'Adjust the graph to show the market for VR headsets.',chart:{axisLabels:['Price of VR headsets','Quantity of VR headsets']}},{scenario:2,instruction:'Now show the change in the market for older gaming consoles.',chart:{axisLabels:['Price of older gaming consoles','Quantity of older gaming consoles']}}]};
+(async()=>{
+ await c.request({text:'Two related markets with separate instructions.',fields:[field],unansweredFields:[field],answeredFields:[],hasDiagram:true,needsPicture:false,needsGraphReference:false,graph,referenceData:graph.referenceData,securitySnapshot:{snapshotHash:'markets'}});
+ const prompt=messages[0].prompt;assert(prompt.includes('multiple separate editable market answer graphs'));assert(prompt.includes('Each graph stays shifted'));assert(prompt.includes('numbered graph to its own instruction'));assert(prompt.includes('"scenario":2'));assert(prompt.includes('older gaming consoles'));assert(!prompt.includes('exactly one shift:'));
+ assert(source.includes('await StudyMindTapGraph.applyCurveAnswers(chart,f.value,current,say)'));assert(source.includes('StudyMindTapGraph.curveAnswersRetained(f.graph,curveShiftReceipt)'));
+ console.log('PASS production multi-market request includes exact local instructions and axes with per-graph plan and final retention wiring');
+})().catch(error=>{console.error(error);process.exitCode=1;});

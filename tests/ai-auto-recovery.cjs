@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const source=fs.readFileSync('background/background.js','utf8');
 function slice(a,b){const start=source.indexOf(a),end=source.indexOf(b,start);assert(start>=0&&end>start);return source.slice(start,end);}
 const recovery=fs.readFileSync('background/ai-recovery.js','utf8');
-async function scenario({reason='Disconnected',safe=true,pending,discarded=false,cancel=false,neverReady=false,notebook=false,fallback=false,noFormatter=false}={}){
+async function scenario({reason='Disconnected',safe=true,pending,discarded=false,cancel=false,neverReady=false,notebook=false,fallback=false,noFormatter=false,sendFailure=false,alwaysFail=false}={}){
   const values={...(pending?{pending}:{} )},events=[],sender={tab:{id:1},frameId:0,documentId:'assignment-doc',id:'extension'};
   let reloads=0,sends=0;
   const ai={id:2,url:'https://gemini.google.com/app/example',status:'complete',discarded};
@@ -11,17 +11,17 @@ async function scenario({reason='Disconnected',safe=true,pending,discarded=false
   const context={URL,Date,Error,setTimeout,clearTimeout,Promise,
     origins:{gemini:'https://gemini.google.com',chatgpt:'https://chatgpt.com',deepseek:'https://chat.deepseek.com'},hosts:{gemini:'gemini',chatgpt:'chatgpt',deepseek:'deepseek'},notebookHosts:['notebook'],expiry:600000,
     config:async()=>({}),activeRun:async()=>null,StudyConfig:{preferences:()=>({aiModel:'gemini',preferNotebook:notebook})},StudyPacing:{options:()=>({mode:'normal'})},
-    focusTab:async()=>{},panelSender:s=>!s.tab,cancel:async()=>{delete values.pending;},
-    chrome:{runtime:{id:'extension'},storage:{session:storage},scripting:{executeScript:async()=>[{result:{safe,reason:reason==='Disconnected'?'Unsent draft':reason}}]},tabs:{
+    focusTab:async()=>{},panelSender:s=>!s.tab,cancel:async()=>{delete values.pending;},releaseTabs:async()=>{},
+    chrome:{runtime:{id:'extension'},storage:{session:storage},scripting:{executeScript:async injection=>{assert(injection.args.every(v=>v!==undefined),'Chrome script arguments cannot contain undefined');return [{result:{safe,reason:reason==='Disconnected'?'Unsent draft':reason}}];}},tabs:{
       query:async({url})=>url==='gemini'&&!noFormatter?[ai]:url==='chatgpt'&&fallback?[{id:4,url:'https://chatgpt.com/',status:'complete'}]:Array.isArray(url)&&notebook?[book]:[],
       get:async id=>id===3?book:ai,
       reload:async id=>{reloads++;ai.discarded=false;assert(values.aiTabRecovery,'progress is set before reload');assert(!values.pending,'questions are not dispatched before reconnection');if(cancel)context.cancelAiPreparation({type:'mcgrawMapCancel'},sender);},
       sendMessage:async(id,m)=>{
         if(m.type==='assistantReady'||m.type==='notebookReady'){
-          if(id===4||id===2&&notebook||reloads&&!neverReady)return {ready:true,reason:'Ready'};
+          if(reason==='Ready'||id===4||id===2&&notebook||reloads&&!neverReady)return {ready:true,reason:'Ready'};
           if(reason==='Disconnected')throw Error('Receiving end does not exist');return {ready:false,reason};
         }
-        if(m.type==='receiveQuestion'||m.type==='receiveSourceQuestion'){sends++;events.push({send:m.type});return {received:true};}
+        if(m.type==='receiveQuestion'||m.type==='receiveSourceQuestion'){sends++;events.push({send:m.type});return sendFailure&&(alwaysFail||sends===1)?{received:false,retryable:true,error:'Send unavailable'}:{received:true};}
       },
     }},
   };
@@ -36,7 +36,11 @@ async function scenario({reason='Disconnected',safe=true,pending,discarded=false
   const directBook=await scenario({notebook:true,noFormatter:true});assert.equal(directBook.result.received,true,'a ready NotebookLM does not require a regular chatbot');assert.equal(directBook.values.pending.formatter,undefined);
  const book=await scenario({notebook:true});assert.equal(book.reloads,1);assert.equal(book.sends,1);assert.equal(book.events[0].model,'notebook');assert.equal(book.events[1].send,'receiveSourceQuestion');
   const alternate=await scenario({fallback:true});assert.equal(alternate.reloads,0,'a ready alternate avoids a needless reload');assert.equal(alternate.sends,1);
-  for(const reason of ['Generating answer','Unsent draft','Sending prompt','Uploading picture','Sign in or reload']){const blocked=await scenario({reason});assert.equal(blocked.reloads,0,reason+' is never automatically reloaded');assert.equal(blocked.sends,0);}
+  for(const reason of ['Generating answer','Sending prompt','Uploading picture','Sign in or reload']){const blocked=await scenario({reason});assert.equal(blocked.reloads,0,reason+' is never automatically reloaded');assert.equal(blocked.sends,0);}
+  const userDraft=await scenario({reason:'Unsent draft',safe:false});assert.equal(userDraft.reloads,0);assert.equal(userDraft.sends,0);
+  const ownDraft=await scenario({reason:'Unsent draft'});assert.equal(ownDraft.reloads,1);assert.equal(ownDraft.sends,1);
+  const retry=await scenario({reason:'Ready',sendFailure:true});assert.equal(retry.reloads,1);assert.equal(retry.sends,2);assert.equal(retry.result.received,true);
+  const twice=await scenario({reason:'Ready',sendFailure:true,alwaysFail:true});assert.equal(twice.reloads,1);assert.equal(twice.sends,2);assert.match(twice.error.message,/Send unavailable/);
   const draft=await scenario({safe:false});assert.equal(draft.reloads,0,'a disconnected tab with a draft is left untouched');
   const cancelled=await scenario({cancel:true});assert.equal(cancelled.sends,0);assert.match(cancelled.error.message,/stopped/);assert.equal(cancelled.values.aiTabRecovery,undefined);
   const discarded=await scenario({discarded:true});assert.equal(discarded.reloads,1);assert.equal(discarded.sends,1);
@@ -48,10 +52,36 @@ async function scenario({reason='Disconnected',safe=true,pending,discarded=false
   const button={disabled:false,getClientRects:()=>[{}],getAttribute:()=>null,closest:()=>null};
   const editor={...button,textContent:'',get value(){return draftText;},closest:selector=>selector.includes('form')?{querySelectorAll:()=>attachment?[button]:[]}:null};
   ok.context.document={querySelectorAll:selector=>selector.includes('Stop response')?(generating?[button]:[]):[editor]};
-  assert.equal(ok.context.inspectAiReloadSafety('gemini').safe,true);
-  draftText='private unsent text';assert.equal(ok.context.inspectAiReloadSafety('gemini').reason,'Unsent draft');
-  draftText='';generating=true;assert.equal(ok.context.inspectAiReloadSafety('gemini').reason,'Generating answer');
-  generating=false;attachment=true;assert.equal(ok.context.inspectAiReloadSafety('gemini').reason,'Unsent draft');
+  assert.equal((await ok.context.inspectAiReloadSafety('gemini')).safe,true);
+  draftText='private unsent text';assert.equal((await ok.context.inspectAiReloadSafety('gemini')).reason,'Unsent draft');
+  draftText='';generating=true;assert.equal((await ok.context.inspectAiReloadSafety('gemini')).reason,'Generating answer');
+  generating=false;attachment=true;assert.equal((await ok.context.inspectAiReloadSafety('gemini')).reason,'Unsent draft');
+  // Execute real injected inspection: only a registered exact draft may clear.
+  const crypto=require('node:crypto').webcrypto;Object.assign(ok.context,{crypto,TextEncoder,location:{href:ok.ai.url},Event:class{},HTMLTextAreaElement:class{}});
+  Object.defineProperty(ok.context.HTMLTextAreaElement.prototype,'value',{set:v=>draftText=v});
+  Object.assign(editor,{tagName:'TEXTAREA',focus(){},dispatchEvent(){}});
+  attachment=false;draftText='extension prompt';
+  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(draftText))).toString('hex');
+  const owned={url:ok.ai.url,digest,time:Date.now()};
+  assert.equal((await ok.context.inspectAiReloadSafety('gemini',{...owned,digest:'0'.repeat(64)})).safe,false);assert.equal(draftText,'extension prompt');
+  assert.equal((await ok.context.inspectAiReloadSafety('gemini',{...owned,url:'https://other.example/'})).safe,false);
+  assert.equal((await ok.context.inspectAiReloadSafety('gemini',{...owned,time:Date.now()-3600001})).safe,false);
+  assert.equal((await ok.context.inspectAiReloadSafety('gemini',owned)).cleared,true);assert.equal(draftText,'');
+  draftText='extension prompt';attachment=true;assert.equal((await ok.context.inspectAiReloadSafety('gemini',owned)).safe,false);assert.equal(draftText,'extension prompt');
+  attachment=false;generating=true;assert.equal((await ok.context.inspectAiReloadSafety('gemini',owned)).safe,false);assert.equal(draftText,'extension prompt');generating=false;
+  ok.context.fromAssistant=(sender,pending)=>sender.tab?.id===pending.ai&&sender.frameId===0;
+  ok.values.pending={id:'owned-id',ai:2};
+  const assistant={id:'extension',tab:{id:2},frameId:0,url:ok.ai.url,documentId:'ai-doc'};
+  assert.equal((await ok.context.recordAiDraft({id:'foreign',digest},assistant)).received,false);
+  assert.equal((await ok.context.recordAiDraft({id:'owned-id',digest},{...assistant,frameId:1})).received,false);
+  assert.equal((await ok.context.recordAiDraft({id:'owned-id',digest},assistant)).received,true);
+  assert.equal(ok.values.aiOwnedDrafts[2].digest,digest);assert(!JSON.stringify(ok.values.aiOwnedDrafts).includes('extension prompt'));
+  // Registration cannot queue behind the send that is waiting for it.
+  let listener;ok.context.chrome.runtime.onMessage={addListener:fn=>listener=fn};
+  ok.context.queue=new Promise(()=>{});
+  vm.runInContext(slice('chrome.runtime.onMessage.addListener((message,sender,reply)=>{','async function settingsIntent'),ok.context);
+  let registered;assert.equal(listener({type:'assistantDraft',id:'owned-id',digest},assistant,r=>registered=r),true);
+  for(let i=0;i<4;i++)await new Promise(setImmediate);assert.equal(registered.received,true);
   const review={};vm.runInNewContext(fs.readFileSync('shared/review.js','utf8'),review);
   const state={page:{tab:1,status:'Waiting for AI…'},phase:'reloading'};
   assert.equal(review.StudyReview.activity(state).stage,1);assert.equal(review.StudyReview.activity(state).label,'Tab reloading…');assert.equal(review.StudyReview.recovery(state),null);

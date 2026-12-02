@@ -163,6 +163,7 @@ context.document.querySelector = (selector) => {
 };
 
 (async () => {
+  context.smartbookCompletionProof=()=>false;
   const advanced = await context.waitForMcGrawNextQuestion(afterSignature, 7);
   assert.equal(advanced, true, "Auto should resume when the next question is answerable");
   assert.equal(nextClicks, 2, "a still-answered page should cause Next to be retried");

@@ -2,7 +2,7 @@
 // Stop and page navigation can cancel it while NotebookLM processes a source.
 (() => {
   'use strict';
-  const types=new Set(['readingsCleanupDelete','readingsRecoverImport','readingsOpenSettings','readingsFetchCatalog','readingsSaveCatalog','canvasPrepareReadings','canvasReadingPreflight','readingsPrepareSelected','readingsStatus','readingsCurrent','readingsCancel','readingsJob','readingsStep','canvasCleanupAfterUse','readingsCleanupFinished']);
+  const types=new Set(['readingsCleanupDelete','readingsRecoverImport','readingsOpenSettings','readingsFetchCatalog','readingsSaveCatalog','canvasPrepareReadings','canvasReadingPreflight','readingsPrepareSelected','readingsStatus','readingsCurrent','readingsCancel','readingsJob','readingsStep','canvasCleanupAfterUse','readingsCleanupTest','readingsCleanupFinished']);
   const terminal=job=>!job||['ready','failed','cancelled'].includes(job.phase);
   const notebookUrl=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['notebook.google.com','notebooklm.google.com'].includes(u.hostname)&&/^\/notebook\/[\w-]+$/.test(u.pathname)&&!u.pathname.endsWith('/creating')?u.origin+u.pathname:null;}catch{return null;}};
   const settingsSender=sender=>{try{const u=new URL(sender.url);return sender.id===chrome.runtime.id&&u.origin===new URL(chrome.runtime.getURL('/')).origin&&u.pathname==='/popup/settings.html';}catch{return false;}};
@@ -33,6 +33,8 @@
   }
   async function start(message,sender){
     const settings=settingsSender(sender);
+    const fresh=message.freshNotebook===true;
+    if(fresh&&!(typeof canvasMockSender==='function'&&canvasMockSender(sender)))throw Error('Fresh test notebooks can only be requested from the bundled mock quiz.');
     if(!settings&&await sourcePlatform(sender)!=='canvas')throw Error('Open a Canvas quiz to prepare its readings.');
     if(message.notebookUrl&&!settings)throw Error('Choose an empty notebook from reading preparation settings.');
     const {canvasReadings:catalog}=await chrome.storage.local.get('canvasReadings');
@@ -41,7 +43,7 @@
       if(!preferences.preferNotebook&&message.loadSource!==true)return {received:true,skipped:true};
       // The user's ready notebook is sufficient. A syllabus mismatch, failed
       // preload or disabled finder must never veto that explicit source choice.
-      if(message.loadSource!==true&&(await openReadingNotebook(preferences)).tab)return {received:true,skipped:true};
+      if(message.loadSource!==true&&!fresh&&(await openReadingNotebook(preferences)).tab)return {received:true,skipped:true};
     }
     if(!catalog?.enabled&&!settings&&message.loadSource!==true)return {received:true,skipped:true};
     if(!catalog?.entries?.length)throw Error('No reading list is saved in this extension. Click Open reading settings to add your Google Doc once; Load source will then prepare the notebook.');
@@ -55,7 +57,7 @@
     const {readingNotebooks:books={}}=await chrome.storage.local.get('readingNotebooks');
     const requested=settings&&message.notebookUrl?notebookUrl(message.notebookUrl):null;
     if(message.notebookUrl&&!requested)throw Error('Enter a valid NotebookLM notebook URL.');
-    const mappingKey=catalog.docUrl+'|'+entry.key,saved=books[mappingKey],url=requested||notebookUrl(saved?.url);
+    const mappingKey=catalog.docUrl+'|'+entry.key+(fresh?'|mock-test':''),saved=books[mappingKey],url=requested||(fresh?null:notebookUrl(saved?.url));
     // A source receipt belongs to its saved notebook, never to a new empty
     // notebook created by a repeat test (or an invalid saved URL).
     const sourceName=!requested&&url?saved?.sourceName||'':'';
@@ -95,6 +97,15 @@
       }
       throw Error('Notebook deletion step is out of order.');
     });
+    if(message.type==='readingsCleanupTest')return mutate(async()=>{
+      const {disposableCleanup:job}=await chrome.storage.session.get('disposableCleanup');
+      const {readingNotebooks:books={}}=await chrome.storage.local.get('readingNotebooks');
+      if(!job||job.id!==message.id||job.tab!==sender.tab?.id||sender.frameId!==0||Date.now()-job.created>300000||new URL(sender.url).origin!=='https://notebook.google.com'||!books[job.key]?.createdByAutomation||notebookUrl(books[job.key]?.url)!==job.candidate.url)throw Error('Disposable cleanup authorization is no longer valid.');
+      if(message.step==='quota'&&!job.started){job.started=true;await chrome.storage.session.set({disposableCleanup:job});return {received:true,candidate:job.candidate};}
+      if(message.step==='quotaConfirm'&&job.started&&!job.confirmed){job.confirmed=true;await chrome.storage.session.set({disposableCleanup:job});return {received:true};}
+      if(message.step==='quotaRemoved'&&job.confirmed){delete books[job.key];await chrome.storage.local.set({readingNotebooks:books});await chrome.storage.session.remove('disposableCleanup');closeCleanupTabs(job);return {received:true};}
+      throw Error('Disposable cleanup step is out of order.');
+    });
     if(message.type==='readingsCleanupFinished')return mutate(async()=>{
       const {afterUseCleanup:job}=await chrome.storage.session.get('afterUseCleanup');
       if(!job||job.id!==message.id||job.tab!==sender.tab?.id||sender.frameId!==0||Date.now()-job.created>1800000)throw Error('Notebook cleanup completion is no longer valid.');
@@ -110,6 +121,14 @@
       if(!Object.values(books).some(book=>book.createdByAutomation===true&&notebookUrl(book.url)===url))return {received:true,skipped:true};
       const preparation=await jobState();
       const lifecycle={returnTab:sender.tab.id,returnUrl:sender.url,sourceTab:preparation?.phase==='ready'&&owner(preparation,sender)&&preparation.notebookUrl===url?preparation.bookTab:null};
+      if(message.deleteDisposable===true&&typeof canvasMockSender==='function'&&canvasMockSender(sender)){
+        const entry=Object.entries(books).find(([key,b])=>key.endsWith('|mock-test')&&b.createdByAutomation===true&&notebookUrl(b.url)===url);
+        if(!entry)throw Error('Only the disposable mock notebook can be deleted by this test.');
+        const id=crypto.randomUUID(),tab=await chrome.tabs.create({url:'about:blank',active:true});
+        await chrome.storage.session.set({disposableCleanup:{id,tab:tab.id,key:entry[0],created:Date.now(),candidate:{url,title:entry[1].title},...lifecycle}});
+        await chrome.tabs.update(tab.id,{url:'https://notebook.google.com/?studyCleanup='+encodeURIComponent(url)+'&studyCleanupTest='+encodeURIComponent(id)});
+        return {received:true,tabId:tab.id};
+      }
       const id=crypto.randomUUID(),tab=await chrome.tabs.create({url:'about:blank',active:true});
       await chrome.storage.session.set({afterUseCleanup:{id,tab:tab.id,created:Date.now(),candidate:{url},...lifecycle}});
       await chrome.tabs.update(tab.id,{url:'https://notebook.google.com/?studyCleanup='+encodeURIComponent(url)+'&studyCleanupAuto=1&studyCleanupRun='+encodeURIComponent(id)});
@@ -142,7 +161,6 @@
       if(!settings&&!(message.refreshSaved===true&&sender.id===chrome.runtime.id&&await sourcePlatform(sender)==='canvas'))throw Error('Load a reading list from Study Assistant settings.');
       if(!settings&&!catalog?.docUrl)throw Error('Add your Google Doc once using Open reading settings, then click Load source.');
       const url=StudyReadings.documentUrl(settings?message.url:catalog.docUrl);
-
       if(!await chrome.permissions.contains({origins:['https://docs.google.com/*']}))throw Error('Allow Google Docs access using Load reading list.');
       const response=await fetch(url.replace(/\/edit$/,'/export?format=html'),{credentials:'omit',signal:AbortSignal.timeout(20000)});
       if(!response.ok||!response.headers.get('content-type')?.includes('text/html'))throw Error('The reading document could not be exported. It must be accessible through its shared link.');
@@ -298,7 +316,8 @@
     const {canvasReadings:catalog,readingNotebooks:books={}}=await chrome.storage.local.get(['canvasReadings','readingNotebooks']);
     if(!catalog?.enabled)throw Error('Automatic readings preparation was disabled. Ask AI again.');
     const source=StudyReadings.match(message.quizTitle,catalog.entries),key=catalog.docUrl+'|'+source.key;
-    const saved=books[key];
+    const test=typeof canvasMockSender==='function'&&canvasMockSender(sender)?books[key+'|mock-test']:null;
+    const saved=test&&notebookUrl(test.url)===notebookUrl(message.readingNotebookUrl)?test:books[key];
     if(!saved?.sourceName||notebookUrl(saved.url)!==notebookUrl(message.readingNotebookUrl))throw Error('The prepared notebook does not match this quiz reading. Prepare its readings again.');
     return notebookUrl(saved.url);
   }

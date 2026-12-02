@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const scope={};vm.createContext(scope);for(const file of ['catalog.js','model.js'])vm.runInContext(fs.readFileSync('docs/course-run-demo/'+file,'utf8'),scope);const C=scope.CourseDemoCatalog,M=scope.CourseDemoModel;
+assert(C.cases.length>=70);assert.equal(new Set(C.cases.map(c=>c.id)).size,C.cases.length);for(const provider of ['canvas','smartbook','connect','pearson','mindtap'])assert(C.cases.some(c=>c.provider===provider));
+for(const c of C.cases){assert(c.path.startsWith('/docs/'));assert(fs.existsSync('.'+c.path));assert(!c.path.includes('readings-live'));assert(c.timeout>=15000);}
+assert.equal(M.plan(C).length,C.cases.length);assert(M.plan(C,'quick').length>5);assert(M.plan(C,'quick').length<C.cases.length);assert(M.plan(C,'guards').every(c=>c.kind==='guard'));assert.throws(()=>M.plan(C,'bad'));assert.throws(()=>M.plan(C,'all','foreign-case'));
+for(const page of ['dashboard','modules','syllabus-doc','lti','publisher-login','notebook-import','submit','cleanup','pledge','report'])assert(M.pages.some(p=>p[0]===page));
+const source={},expected={origin:'http://127.0.0.1:8000',source,token:'secret',id:'case'},event={origin:expected.origin,source,data:{source:'study-course-rehearsal',token:'secret',id:'case'}};
+assert(M.accept(event,expected));assert(!M.accept({...event,origin:'https://canvas.example'},expected));assert(!M.accept({...event,source:{}},expected));assert(!M.accept({...event,data:{...event.data,token:'old'}},expected));assert(!M.accept({...event,data:{...event.data,id:'old'}},expected));
+const item=C.cases[0],result=M.result(item,{id:item.id,status:'passed',checks:4,details:'PASS real assertion'});assert.equal(result.checks,4);assert.throws(()=>M.result(item,{id:'stale',status:'passed'}));assert.throws(()=>M.result(item,{id:item.id,status:'complete'}));
+const totals=M.summary([result,{...result,status:'failed'},{...result,kind:'guard'}]);assert.equal(totals.passed,2);assert.equal(totals.failed,1);assert.equal(totals.adapterChecks,1);assert.equal(totals.verifiedGuards,1);
+const html=fs.readFileSync('docs/course-run-demo/index.html','utf8');assert(html.includes('sandbox="allow-scripts allow-same-origin"'));assert(!/allow-popups|allow-top-navigation|allow-forms/.test(html));
+const app=fs.readFileSync('docs/course-run-demo/app.js','utf8');assert(!/chrome\.(?:tabs|runtime|storage)|window\.open|fetch\(/.test(app));assert(app.includes(".src='about:blank'"));
+// Generated interaction routines stay tied to actual adapter code.
+const generated=fs.readFileSync('docs/course-run-demo/type-routines.js','utf8'),production=fs.readFileSync('content-scripts/mheducation.js','utf8');assert(generated.includes(production.slice(production.indexOf('function getOrderingItems('),production.indexOf('function extractChoicesFromCombinedAnswer('))));
+console.log('PASS local course coverage, route inventory, exact fixture identity, stale/foreign rejection, honest results, isolated frames and generated routine parity');

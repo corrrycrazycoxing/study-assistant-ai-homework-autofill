@@ -6,11 +6,11 @@ function el(tag,...children){
  node.querySelector=selector=>node.querySelectorAll(selector)[0]||null;return node;
 }
 const a=(href,...text)=>{const n=el('a',...text);n.attrs.href=href;return n;},p=(...c)=>el('p',...c),br=()=>el('br');
-const art='Art in Public: How Murals Bring Communities Together',justice='The Art of Public Debate',imagining='Imagining Otherwise: Connecting the Arts and Local History to Envision and Act for Change';
+const art='Art as Activism: The Role of Visual Arts in Social Movements',justice='The Art of Social Justice',imagining='Imagining Otherwise: Connecting the Arts and Social Justice to Envision and Act for Change';
 const ai=['How local communities respond to data centers','Environmental Burden of United States Data Centers in the Artificial Intelligence Era','The data heat island effect: quantifying the impact of AI data centers in a warming world','Communities Are Raising Noise Pollution Concerns About Data Centers | Article | EESI','Environmental Racism and AI Data Centers'];
 const root=el('main',p('Office hours',a('https://example.org/meeting','Meeting link')),p('Reading Schedule:'),p('READ:'),p(a('https://example.org/early','Earlier reading')),p('WATCH:'),p(a('https://example.org/film','An assigned film')),
- p('WEEK 12: ART AND ACTIVISM PART 1'),p('Tuesday, November 10:'),p(a('https://example.org/art',el('span','Art in Public:'),' How Murals Bring Communities Together')),p(a('https://example.org/justice',justice)),p('Thursday, November 12:'),p(a('https://example.org/imagining',el('span','Imagin')),a('https://example.org/imagining','ing Otherwise: Connecting the Arts and Local History to Envision and Act for Change')),
- p('LISTEN:'),p(a('https://example.org/audio','A conversation about activism')),p('WEEK 13: ART AND ACTIVISM PART 2'),p('Tuesday, November 17:'),p('READ:'),p('A Reading Without a Source Link'),
+ p('WEEK 12: ART AND ACTIVISM PART 1'),p('Tuesday, November 10:'),p(a('https://example.org/art',el('span','Art as Activism:'),' The Role of Visual Arts in Social Movements')),p(a('https://example.org/justice',justice)),p('Thursday, November 12:'),p(a('https://example.org/imagining',el('span','Imagin')),a('https://example.org/imagining','ing Otherwise: Connecting the Arts and Social Justice to Envision and Act for Change')),
+ p('LISTEN:'),p(a('https://example.org/audio','A conversation about activism')),p('WEEK 13: ART AND ACTIVISM PART 2'),p('Tuesday, November 17:'),p('READ:'),p('ChatGPT May Be Eroding Critical Thinking Skills'),
  p('WATCH:',br(),a('https://example.org/second-film','Another assigned film'),br(),'READ:',br(),a('https://example.org/after-film','A linked article after the film')),
  p('Thursday, November 5:'),p(...ai.flatMap((title,i)=>[a('https://example.org/ai-'+i,title),br()])),p(a('https://example.org/wrapped',el('span','A long assigned'),br(),'reading title')),p(a('https://youtu.be/lecture','An online course recording')));
 const ctx={URL,Date};vm.createContext(ctx);vm.runInContext(fs.readFileSync('shared/readings.js','utf8'),ctx);const R=ctx.StudyReadings,entries=R.catalog(root);
@@ -19,7 +19,7 @@ assert.equal(R.match(imagining,entries).url,'https://example.org/imagining','con
 assert.equal(R.match('A linked article after the film',entries).url,'https://example.org/after-film');
 assert.equal(R.match('A long assigned reading title',entries).url,'https://example.org/wrapped','a line break inside one hyperlink does not truncate its title');
 assert(!entries.some(e=>/\/(?:film|second-film|audio|meeting)$|youtu/.test(e.url)),'WATCH/LISTEN and off-schedule links remain excluded');
-assert(!entries.some(e=>e.title==='A Reading Without a Source Link'),'unlinked titles never receive guessed source URLs');
+assert(!entries.some(e=>e.title==='ChatGPT May Be Eroding Critical Thinking Skills'),'unlinked titles never receive guessed source URLs');
 (async()=>{
  const docUrl='https://docs.google.com/document/d/saved/edit',messages=[];
  let saved={docUrl,entries:[{title:'Older reading',url:'https://example.org/old',key:'https://example.org/old'}],enabled:true},current=true;

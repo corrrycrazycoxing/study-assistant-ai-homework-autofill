@@ -17,8 +17,17 @@
     }
     return clean(value)!=='';
   }
-  function requiresManualGraph({hasDiagram=false,text=''}={}){
-    return Boolean(hasDiagram)&&/\b(?:plot|drag)\b|\b(?:adjust|shift|move)\s+(?:the\s+)?(?:appropriate\s+)?(?:graph|curves?|supply|demand)\b/i.test(String(text));
+  function sameNumber(actual,expected){
+    const parse=value=>{
+      const text=clean(value).replace(/%$/,'').trim();
+      if(!/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text))return NaN;
+      return Number(text.replace(/,/g,''));
+    };
+    const left=parse(actual),right=parse(expected);
+    return Number.isFinite(left)&&Number.isFinite(right)&&left===right;
   }
-  globalThis.StudyMindTapFields={hasAnswer,requiresManualGraph};
+  function requiresManualGraph({hasDiagram=false,text=''}={}){
+    return Boolean(hasDiagram)&&/\b(?:plot|drag)\b|\b(?:adjust|shift|move)\s+(?:the\s+)?(?:appropriate\s+)?(?:graph|curves?|supply|demand)\b|\bshow what happens\b[\s\S]*\b(?:production possibilities frontier|PPF)\b/i.test(String(text));
+  }
+  globalThis.StudyMindTapFields={hasAnswer,sameNumber,requiresManualGraph};
 })();

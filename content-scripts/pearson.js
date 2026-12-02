@@ -577,7 +577,7 @@ StudyConfig.boot('pearson', (chrome) => {
       let endMessage='Reached the last question. Review the assignment score.';
       if(courseRun){
         say('Saving this assignment in Pearson before continuing…');
-        const state=await chrome.runtime.sendMessage({type:'pearsonCoursePlayerDone',skipUnchecked:courseRun&&skipUnchecked}).catch(error=>({received:false,error:error.message}));
+        const state=await chrome.runtime.sendMessage({type:'pearsonCoursePlayerDone',skipUnchecked:courseRun&&skipUnchecked,count:runCount}).catch(error=>({received:false,error:error.message}));
         const saveError=state?.received&&!state.attention?await courseSaveWaiter:null;
         endMessage=saveError|| (state?.attention?state.error||'Pearson could not save this assignment. Save it manually before continuing.':state?.received?'Pearson is saving this assignment. Course Auto will continue after the saved score is verified.':'Pearson did not confirm Save. Save this assignment manually before continuing.');
       }
@@ -646,6 +646,9 @@ StudyConfig.boot('pearson', (chrome) => {
         received.catch(()=>{});
         try{await request();await received;}catch(error){
           if(!running||generation!==loopGeneration)throw error;
+          // A broken chatbot connection affects every later question. Preserve this
+          // question and stop for recovery instead of banking the whole assignment.
+          if(/AI tab needs attention|AI.*(?:connection|timed out)|chatbot|NotebookLM.*(?:connection|unavailable|draft|loading)|scripting\.executeScript|unserializable|Receiving end|Extension context invalidated|Another question is waiting/i.test(error.message))throw error;
           if(courseRun){if(!await skipCourseQuestion('No usable AI answer was available: '+error.message,before))break;continue;}
           throw error;
         }
@@ -721,7 +724,7 @@ StudyConfig.boot('pearson', (chrome) => {
         if(after.fields.length&&after.signature!==before.signature)continue;
         if(!await advance(before))break;
       }
-    } catch(error){if(generation===loopGeneration){if(courseRun)await chrome.runtime.sendMessage({type:'pearsonCoursePlayerBlocked'}).catch(()=>{});await stop(error.message);}}
+    } catch(error){if(generation===loopGeneration){if(courseRun)await chrome.runtime.sendMessage({type:'pearsonCoursePlayerBlocked',reason:error.message,count:runCount}).catch(()=>{});await stop(error.message);}}
   }
 
   function syncQuestionPanel(){

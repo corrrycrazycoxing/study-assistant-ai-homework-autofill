@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const shell=fs.readFileSync('content-scripts/mindtap-course.js','utf8'),monitor=fs.readFileSync('shared/monitor.js','utf8');
+function outer({active=true}={}){
+ const ids=['state','course-progress','setup','go','stop','continue','body','veil','toggle'],nodes=Object.fromEntries(ids.map(id=>[id,{hidden:false,disabled:false,setAttribute(){},tagName:['go','stop','continue','toggle'].includes(id)?'BUTTON':'DIV'}])),card={hidden:true},host={hidden:true},c={courseRetired:false,state:active?{phase:'review'}:null,assignmentPresentation:active?{total:9,done:1}:null,courseReloadNotice:'Refresh this MindTap tab',host,ui:{querySelector:()=>card,getElementById:id=>nodes[id]},paceControls:{hideControls(){}},chrome:{runtime:{get id(){throw Error('Extension context invalidated');}}}};
+ vm.createContext(c);vm.runInContext(shell.slice(shell.indexOf('  function courseContextAlive('),shell.indexOf('  const paceSettings=')),c);assert.equal(c.courseContextAlive(),false);c.retireCourseUI();return {c,nodes,card,host};
+}
+for(const active of [true,false]){const o=outer({active});assert.equal(o.card.hidden,!active);assert.equal(o.host.hidden,!active);assert.equal(o.nodes.stop.hidden,true);assert.equal(o.nodes.stop.disabled,true);assert.equal(o.nodes.veil.hidden,true);assert.equal(o.nodes['course-progress'].hidden,true,'retired notice cannot imply live progress');assert.equal(o.nodes.state.textContent,'Refresh this MindTap tab');assert.equal(o.nodes.toggle.disabled,false);o.nodes.toggle.onclick();assert.equal(o.nodes.state.hidden,true);o.nodes.toggle.onclick();assert.equal(o.nodes.state.hidden,false);o.c.retireCourseUI();}
+function assignment(platform='mindtap',course={total:9,done:1}){
+ const events=[],button={disabled:false},root={querySelector:()=>button},c={retired:false,stoppedNotice:'',reloadNotice:'Reload notice',recover:()=>{},heartbeat:1,messageListener:null,welcomeHost:null,storageListener:null,connectListener:null,leases:new Set(),clearInterval(){},presence(on){events.push(['visible',!on]);},view:()=>({platform,modern:true,root,status:'#status',buttons:{start:'#start'}}),read:()=>({platform,course}),course,chrome:{runtime:{},storage:{}},document:{querySelectorAll:()=>[],querySelector:()=>null},presentation:{retire(){events.push(['retire']);},visibility(value){events.push(['visible',value]);}}};
+ vm.createContext(c);vm.runInContext(monitor.slice(monitor.indexOf('  function retire(){'),monitor.indexOf('  async function command(')),c);c.retire();return events;
+}
+assert.deepEqual(assignment().at(-1),['visible',false],'course iframe yields its reload notice to the outer shell');
+assert(!assignment('mindtap',null).some((e,i)=>i>0&&e[0]==='visible'&&!e[1]),'standalone MindTap keeps its own reconnect notice');
+assert(!assignment('pearson').some((e,i)=>i>0&&e[0]==='visible'&&!e[1]),'other platforms keep their existing reload presentation');
+assert(shell.includes('if(courseRetired)return;'),'late renders cannot reactivate retired controls');
+console.log('PASS one MindTap reload notice, retired course controls/progress hidden, standalone notice preserved, other platforms unchanged and idempotent retirement');

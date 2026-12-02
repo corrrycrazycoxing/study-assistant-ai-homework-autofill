@@ -13,7 +13,7 @@ const manifest=JSON.parse(fs.readFileSync('manifest.json','utf8'));
 const eligibility=ui.match(/  const eligible=text=>[^;]+;/)?.[0];
 assert(eligibility,'the assignment-list eligibility rule is present');
 assert.match(ui,/async function readScore\(entry\)/,'the queue reads Pearson’s score before opening an assignment');
-assert.match(ui,/score===0\|\|score===null\|\|.*score<100\)assignments\.push/,'hidden list scores reach the start/overview verification rather than being silently skipped');
+assert.match(ui,/score===0\|\|score===null\|\|.*score<100\)\)assignments\.push/,'hidden list scores reach the start/overview verification rather than being silently skipped');
 assert.match(ui,/\^Start\$\/i\.test\(clean\(e\.textContent\)\)/,'the queue can enter an eligible assignment through Pearson Start');
 assert.match(ui,/const resume=controls\.some\(e=>\/\^Resume\$\/i\.test\(clean\(e\.textContent\)\)\)/,'a Pearson Resume action is detected as already started');
 assert.match(ui,/const canStart=!resume&&\(!!start\|\|!!firstQuestion&&verifiedZero\)/,'first-question entry requires zero-score verification and never Resume');

@@ -24,7 +24,7 @@ scope.loopGeneration=0;let delivered=false;scope.delay=async()=>{assert(delivere
 // the immediate click receipt returns to the background.
 vm.runInContext(source.slice(source.indexOf('  async function advance('),source.indexOf('  async function skipCourseQuestion(')),scope);
 let release,stops=0;const gate=new Promise(resolve=>{release=resolve;});
-scope.loopGeneration=0;scope.courseRun=true;scope.say=()=>{};scope.nextButton=()=>null;scope.resultDialog=()=>null;scope.document.querySelector=()=>null;scope.delay=async()=>gate;scope.stop=async()=>{stops++;scope.loopGeneration++;};
+scope.loopGeneration=0;scope.runCount=0;scope.courseRun=true;scope.say=()=>{};scope.nextButton=()=>null;scope.resultDialog=()=>null;scope.document.querySelector=()=>null;scope.delay=async()=>gate;scope.stop=async()=>{stops++;scope.loopGeneration++;};
 scope.chrome.runtime.sendMessage=async message=>{if(message.type==='pearsonCoursePlayerDone'){scope.receive({type:'pearsonCourseSave',skipUnchecked:message.skipUnchecked},()=>{});return {received:true};}return {received:true};};
 const completion=scope.advance({});await new Promise(setImmediate);assert.equal(stops,0,'Auto cannot cancel an outstanding Save warning wait');release();await completion;assert.equal(stops,1);
 console.log('PASS Pearson native Save click, disabled/ambiguous rejection and no wrapper/Submit fallback');

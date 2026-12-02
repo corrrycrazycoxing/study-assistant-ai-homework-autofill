@@ -28,6 +28,9 @@ async function checkReleaseVersion(force=false){
 }
 let actionError='';function error(text){actionError=text||'';$('error').textContent=actionError?'Action needs attention: '+actionError:'';$('error').hidden=!actionError;if(snapshot)renderAttention(snapshot);}
 let coursePickerKey='',coursePicks=new Set(),inventoryCourseData=null;
+function selectedCanvasCourses(course){
+ return StudyCourseUI.selectedCanvasCourses(course.courses||[],coursePicks,inventoryCourseData);
+}
 function renderCoursePicker(course){
  $('canvas-course-picker').hidden=!course.hub||!!inventoryCourseData?.catalog?.courses?.length;if(!course.hub)return;
  const choices=course.courses||[],key=JSON.stringify([course.tab,choices,course.selected||[]]);
@@ -37,11 +40,35 @@ function renderCoursePicker(course){
  const count=choices.filter(c=>coursePicks.has(c.url)).length;
  $('canvas-course-all').checked=choices.length>0&&count===choices.length;$('canvas-course-all').indeterminate=count>0&&count<choices.length;$('canvas-course-all').disabled=!choices.length;
  $('canvas-course-note').textContent=count+' of '+choices.length+' courses selected. Past enrollments are excluded.';
- $('canvas-course-start').textContent='Start selected courses';$('canvas-course-start').disabled=busy||course.unavailable===true||!count;
+ $('canvas-course-start').textContent='Start selected courses';$('canvas-course-start').disabled=busy||course.unavailable===true||course.launchPending===true||!selectedCanvasCourses(course).length&&!inventoryCourseData?.addedCourses?.some(c=>c.enabled);
  renderSavedIssueRetry(course);
 }
 let courseLease=null,courseLeaseTab=null;
-function connectCourseLease(course){const tab=course?.tab??null;if(tab===courseLeaseTab&&courseLease)return;courseLease?.disconnect();courseLease=null;courseLeaseTab=null;if(tab===null)return;try{const port=chrome.tabs.connect(tab,{name:'study-canvas-course-lease',frameId:0});courseLease=port;courseLeaseTab=tab;port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;if(courseLease===port){courseLease=null;courseLeaseTab=null;}});}catch{}}
+let currentLaunchStep=null,panelWave=null;
+function updatePanelLaunch(step,radius){
+ currentLaunchStep=step;
+ const button=$('canvas-course-start');
+ StudyCourseUI.setLaunchStep(button,step);
+ if(step===0&&radius)panelWave=StudyCourseUI.showLaunchWave(StudyCourseUI.launchOrigin(button),radius);
+ if(step===null){panelWave?.cancel();panelWave=null;}
+}
+function connectCourseLease(course){
+ const tab=course?.tab??null;
+ if(tab===courseLeaseTab&&courseLease)return;
+ courseLease?.disconnect();courseLease=null;courseLeaseTab=null;
+ if(currentLaunchStep!==null)updatePanelLaunch(null);
+ if(tab===null)return;
+ try{
+  const port=chrome.tabs.connect(tab,{name:'study-canvas-course-lease',frameId:0});
+  courseLease=port;courseLeaseTab=tab;
+  port.onMessage.addListener(message=>{if(port===courseLease&&message.type==='launchStep')updatePanelLaunch(message.step,message.radius);});
+  port.onDisconnect.addListener(()=>{
+   void chrome.runtime.lastError;
+   if(courseLease===port){courseLease=null;courseLeaseTab=null;if(currentLaunchStep!==null)updatePanelLaunch(null);}
+  });
+ }catch{}
+}
+const courseRunReview=StudyCourseUI.runReview($('canvas-course-progress'));
 let previewText=null,panelWindow=null,lease=null,leaseTarget=null,seenSettingsIntent=null,savedScroll=0,helpReturn='assistant',draftState=null,events=[],eventTarget=null,eventSignature=null;
 function connectLease(page){
  const target=page?JSON.stringify([page.tab,page.frame,page.documentId,page.pageId]):null;if(target===leaseTarget&&lease)return;
@@ -136,16 +163,18 @@ $('edit-form').onsubmit=async e=>{
 function renderSavedIssueRetry(course){
  const button=$('canvas-course-retry-saved');
  button.hidden=!Object.keys(inventoryCourseData?.issueBank||{}).length;
- button.disabled=busy||course.unavailable===true||(course.hub&&!coursePicks.size);
+ button.disabled=busy||course.unavailable===true||course.launchPending===true||(course.hub&&!selectedCanvasCourses(course).length&&!inventoryCourseData?.addedCourses?.some(c=>c.enabled));
 }
 function render(s){
+ const finder=$('mindtap-type-finder');if(finder)finder.hidden=s.page?.platform!=='mindtap';
  if(draftState&&(!s.page||s.page.pageId!==draftState.target.pageId||s.page.tab!==draftState.target.tab||!s.page.controls?.edit||s.phase||s.run)){draftState=null;$('answer-editor').hidden=true;$('edit-fields').replaceChildren();error('The prepared answer is no longer editable. Reopen it after asking AI.');}
- snapshot=s;StudyOnboarding.update(s);const course=s.canvasCourse;connectCourseLease(course);$('canvas-course').hidden=!course;if(course){canvasInventory.refresh(true).then(data=>{if(data){inventoryCourseData=data;renderSavedIssueRetry(course);}});renderSavedIssueRetry(course);const active=!['idle','done'].includes(course.phase);$('canvas-course-type-report').hidden=!course.catalog?.length;StudyCourseUI.typeReport($('canvas-course-type-report-body'),course.catalog||[],active&&course.assignmentTypes||{homework:$('canvas-course-homework-types').checked,quiz:$('canvas-course-reading-quizzes').checked});$('canvas-course-setup').hidden=active||!course.canStart;$('canvas-course-start').disabled=busy||course.unavailable===true;$('canvas-course-start').textContent='Scan and start';$('canvas-course-stop').hidden=!active;$('canvas-course-continue').hidden=!['review','attention'].includes(course.phase);$('canvas-course-retry').hidden=course.phase!=='attention';$('canvas-course-continue').textContent=course.phase==='attention'?'Skip this assignment · Continue':'I reviewed and saved · Continue';$('canvas-course-status').textContent=course.phase==='idle'?(course.unavailable?'Reload this Canvas page to connect Course Auto.':course.status||'Ready to scan this assignments list.'):course.phase==='done'?(course.scanOnly?'Read-only scan complete · '+(course.catalog?.length||0)+' assignments classified. No attempts started.':(course.status||'Course run finished.')):course.phase==='attention'?'Needs attention: '+(course.issues.at(-1)?.reason||'Review the assignment.'):course.phase==='review'?'Review and save the assignment before continuing.':course.phase==='scanning'?'Scanning '+course.courseTitle+' · '+course.scanIndex+' of '+course.courseTotal+' courses':course.phase==='opening'?'Checking Canvas score and due date…':course.phase==='launching'?'Waiting for the assignment provider to launch…':course.phase==='quiz-preparing'?'Loading the matched reading notebook before quiz start…':course.phase==='quiz-launching'?'Starting the prepared Canvas quiz…':course.phase==='quiz-running'?'Quiz Auto is active. Supported Classic quizzes submit after the completeness checks.':course.phase==='training'?(course.trainingStatus||'Working through the training…'):course.phase==='returning'?'Returning to assignments…':'Working on '+course.title;$('canvas-course-progress').max=course.phase==='scanning'?course.courseTotal:course.total||1;$('canvas-course-progress').value=course.phase==='scanning'?course.scanIndex:course.index;$('canvas-course-summary').textContent=course.phase==='scanning'?course.scanIndex+' of '+course.courseTotal+' courses scanned':course.index+' of '+course.total+' assignments processed'+(course.courseTitle?' · '+course.courseTitle:'');$('canvas-course-issues').hidden=!course.issues.length;$('canvas-course-issue-list').replaceChildren(...course.issues.map(issue=>node('li',issue.title+' · '+issue.reason)));renderCoursePicker(course);}
+ snapshot=s;StudyOnboarding.update(s);const course=s.canvasCourse;courseRunReview.render(course?.lastReport||course);connectCourseLease(course);$('canvas-course').hidden=!course;if(course){canvasInventory.refresh(true).then(data=>{if(data&&snapshot?.canvasCourse?.tab===course.tab){inventoryCourseData=data;renderCoursePicker(snapshot.canvasCourse);renderSavedIssueRetry(snapshot.canvasCourse);}});renderSavedIssueRetry(course);const active=!['idle','done'].includes(course.phase);$('canvas-course-type-report').hidden=!course.catalog?.length;StudyCourseUI.typeReport($('canvas-course-type-report-body'),course.catalog||[],active&&course.assignmentTypes||{homework:$('canvas-course-homework-types').checked,quiz:$('canvas-course-reading-quizzes').checked});$('canvas-course-setup').hidden=active||!course.canStart;$('canvas-course-start').disabled=busy||course.unavailable===true||course.launchPending===true;$('canvas-course-start').textContent='Scan and start';$('canvas-course-stop').hidden=!active&&!course.launchPending;$('canvas-course-stop').textContent=course.launchPending?'Cancel launch':'Stop Course Auto';$('canvas-course-continue').hidden=!['review','attention'].includes(course.phase);$('canvas-course-retry').hidden=course.phase!=='attention';$('canvas-course-continue').textContent=course.phase==='attention'?'Skip this assignment · Continue':'I reviewed and saved · Continue';$('canvas-course-status').textContent=course.launchPending?'Course Auto launch pending.':course.phase==='idle'?(course.unavailable?'Reload this Canvas page to connect Course Auto.':course.status||'Ready to scan this assignments list.'):course.phase==='done'?(course.scanOnly?'Read-only scan complete · '+(course.catalog?.length||0)+' assignments classified. No attempts started.':(course.status||'Course run finished.')):course.phase==='attention'?'Needs attention: '+(course.issues.at(-1)?.reason||'Review the assignment.'):course.phase==='review'?'Review and save the assignment before continuing.':course.phase==='scanning'?'Scanning '+course.courseTitle+' · '+course.scanIndex+' of '+course.courseTotal+' courses':course.phase==='opening'?'Checking Canvas score and due date…':course.phase==='launching'?'Waiting for the assignment provider to launch…':course.phase==='quiz-preparing'?'Loading the matched reading notebook before quiz start…':course.phase==='quiz-launching'?'Starting the prepared Canvas quiz…':course.phase==='quiz-running'?'Quiz Auto is active.':course.phase==='quiz-review'?'Review the quiz and click Submit Quiz in Canvas to continue.':course.phase==='training'?(course.trainingStatus||'Working through the training…'):course.phase==='returning'?'Returning to assignments…':'Working on '+course.title;$('canvas-course-progress').max=course.phase==='scanning'?course.courseTotal:course.total||1;$('canvas-course-progress').value=course.phase==='scanning'?course.scanIndex:course.index;$('canvas-course-summary').textContent=course.phase==='scanning'?course.scanIndex+' of '+course.courseTotal+' courses scanned':course.index+' of '+course.total+' assignments processed'+(course.courseTitle?' · '+course.courseTitle:'');$('canvas-course-issues').hidden=!course.issues.length;$('canvas-course-issue-list').replaceChildren(...course.issues.map(issue=>node('li',issue.title+' · '+issue.reason)));renderCoursePicker(course);}
 const page=s.page;connectLease(page);selected=page?{tab:page.tab,pageId:page.pageId}:null;
  const options=s.pages.map(p=>({value:JSON.stringify({tab:p.tab,pageId:p.pageId}),text:StudyConfig.names[p.platform]+' · '+p.title+(p.frame?' · Embedded player':'')}));
  const select=$('assignment'),value=selected?JSON.stringify(selected):'';
  if(JSON.stringify(options)!==select.dataset.options){select.replaceChildren(...(options.length?options.map(o=>Object.assign(document.createElement('option'),{value:o.value,textContent:o.text})):[Object.assign(document.createElement('option'),{value:'',textContent:'Waiting for an assignment…'})]));select.dataset.options=JSON.stringify(options);}
  select.value=value;select.disabled=!options.length||busy||!!draftState;
+ if(course?.status?.startsWith('Question type tester'))$('canvas-course-status').textContent=course.status;
  if(course&&globalThis.StudyCourseUI)$('canvas-course-issue-list').replaceChildren(...course.issues.map(issue=>{const li=document.createElement('li');li.append(StudyCourseUI.titleLink(issue),document.createTextNode(' · '+issue.reason));return li;}));
  $('platform').textContent=page?StudyConfig.names[page.platform]:course?'Canvas Course Auto':'No assignment connected';
  $('count').textContent=(s.run&&page&&s.run.tab===page.tab?s.run.count:s.checkpoint?.count||0)+' confirmed';
@@ -170,6 +199,12 @@ const page=s.page;connectLease(page);selected=page?{tab:page.tab,pageId:page.pag
  $('watch-automation').checked=p.watchAutomation===true;$('watch-automation').disabled=busy;
  $('watch-hint').textContent=p.watchAutomation?'Switches tabs at each step':'Stays on your tab';
  $('pause-after-fill').checked=!!p.pauseBeforeSubmit;$('pause-after-fill').disabled=busy||!page||p.pacingMode==='review';
+ $('mindtap-skip-question-option').hidden=page?.platform!=='mindtap';$('mindtap-skip-question').checked=p.skipQuestionErrors===true;$('mindtap-skip-question').disabled=busy;
+ $('mindtap-in-progress-option').hidden=page?.platform!=='mindtap';
+ $('mindtap-in-progress').checked=p.includeInProgress===true;$('mindtap-in-progress').disabled=busy;
+ $('quiz-submission-option').hidden=!page?.quizSubmission;
+ $('quiz-submission').checked=page?.quizSubmission?.enabled===true;
+ $('quiz-submission').disabled=busy;
  $('continuation-hint').textContent=p.pacingMode==='review'?'You enter answers yourself':p.pauseBeforeSubmit?'Review, then resume':p.pacingMode==='human'?'AI-estimated working time':'Automatic continuation';
  renderPreview(page?.preview||'');nerdMode();renderActivity(s);renderAttention(s);
  $('edit-answer').hidden=!page?.controls?.edit;$('edit-answer').disabled=busy||!!draftState||!!s.phase||!!s.run;
@@ -184,18 +219,42 @@ $('assignment').onchange=()=>{selected=$('assignment').value?JSON.parse($('assig
 StudyCourseUI.disclosure($('canvas-course-toggle'),$('canvas-course-options'));
 const confirmCourseIntro=StudyCourseUI.canvasIntroduction($('canvas-course-intro'));
 StudyCourseUI.typeSelection($('canvas-course-homework-types'),$('canvas-course-reading-quizzes'));
-StudyCourseUI.dateSelection($('canvas-course-overdue'),$('canvas-course-only-overdue'));
-const canvasInventory=StudyCourseUI.inventory($('canvas-course-inventory'),()=>({tab:snapshot?.canvasCourse?.tab}),()=>{coursePickerKey='';});
-async function startCanvasCourse(retrySavedIssues){if(await confirmCourseIntro())await action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'start',options:{retrySavedIssues,pace:$('canvas-course-pace').value,speed:$('canvas-course-speed').value,started:$('canvas-course-started').checked,skipPastDue:$('canvas-course-overdue').checked,onlyPastDue:$('canvas-course-only-overdue').checked,assignmentTypes:{homework:$('canvas-course-homework-types').checked,quiz:$('canvas-course-reading-quizzes').checked},includeCanvasQuizzes:$('canvas-course-reading-quizzes').checked,courses:[...coursePicks]}});}
+const courseDateSelection=StudyCourseUI.dateSelection($('canvas-course-overdue'),$('canvas-course-only-overdue'));
+const canvasInventory=StudyCourseUI.inventory($('canvas-course-inventory'),()=>({tab:snapshot?.canvasCourse?.tab}),data=>{
+ inventoryCourseData=data;coursePickerKey='';
+ if(snapshot?.canvasCourse){renderCoursePicker(snapshot.canvasCourse);renderSavedIssueRetry(snapshot.canvasCourse);}
+});
+function cancelPanelLaunch(){
+ if(currentLaunchStep!==null)return action('studyCanvasCourseControl',{tab:courseLeaseTab,action:'cancelLaunch'});
+}
+StudyCourseUI.launchButton($('canvas-course-start'),cancelPanelLaunch);
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&currentLaunchStep!==null){event.preventDefault();cancelPanelLaunch();}
+});
+async function startCanvasCourse(retrySavedIssues){
+ if(!await confirmCourseIntro()||busy||draftState||StudyOnboarding.required()||StudyTour.active())return;
+ const course=snapshot?.canvasCourse;
+ let launchOrigin;
+ if(!retrySavedIssues){
+  const left=(await chrome.sidePanel.getLayout?.().catch(()=>null))?.side==='left';
+  const {x,y}=StudyCourseUI.launchOrigin($('canvas-course-start'));
+  launchOrigin={left,offset:left?innerWidth-x:x,y:y/innerHeight,radius:StudyCourseUI.waveRadius({x,y})};
+ }
+ await action('studyCanvasCourseControl',{tab:course?.tab,action:'start',options:{retrySavedIssues,launchOrigin,pace:$('canvas-course-pace').value,speed:$('canvas-course-speed').value,started:$('canvas-course-started').checked,...courseDateSelection(),assignmentTypes:{homework:$('canvas-course-homework-types').checked,quiz:$('canvas-course-reading-quizzes').checked},includeCanvasQuizzes:$('canvas-course-reading-quizzes').checked,courses:course?.hub?selectedCanvasCourses(course).map(item=>item.url):[]}});
+}
 $('canvas-course-start').onclick=()=>startCanvasCourse(false);
 $('canvas-course-retry-saved').onclick=()=>startCanvasCourse(true);
-$('canvas-course-stop').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'stop'});$('canvas-course-retry').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'retry'});$('canvas-course-continue').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'reviewed'});
+$('canvas-course-stop').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:snapshot?.canvasCourse?.launchPending?'cancelLaunch':'stop'});$('canvas-course-retry').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'retry'});$('canvas-course-continue').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'reviewed'});
 $('help').onclick=()=>featureGuide();$('back-from-help').onclick=()=>{if(helpReturn==='settings'){ $('help-view').hidden=true;$('settings-view').hidden=false;window.scrollTo(0,0);}else settingsView(false);};$('settings').onclick=()=>settingsView(true);$('back-to-assistant').onclick=()=>{settingsView(false);refresh();};$('refresh').onclick=()=>{refresh();checkReleaseVersion(true);};$('stop-all').onclick=()=>action('studyStopAll');$('forget').onclick=()=>action('studyForgetCheckpoint');
 function openUpdaterGuide(){featureGuide();$('help-frame').contentWindow.location.hash='updating';}
 $('updater-help').onclick=openUpdaterGuide;$('update-instructions').onclick=openUpdaterGuide;
 $('open-extensions').onclick=()=>chrome.tabs.create({url:'chrome://extensions/'}).catch(error=>{releaseStatus.textContent=`Could not open Chrome extensions: ${error.message}`;});
 for(const link of document.querySelectorAll('[data-open-service]'))link.onclick=e=>{e.preventDefault();const service=link.dataset.openService,connection=service==='notebook'?snapshot?.connections?.notebook:snapshot?.connections?.services?.find(item=>item.model===service);const reload=/^Reload this (?:tab|notebook)$/.test(connection?.status||'');action(reload?'studyReloadService':'studyOpenService',{service});};
+$('mindtap-skip-question').onchange=()=>action('studyPanelPreference',{key:'skipQuestionErrors',value:$('mindtap-skip-question').checked});
+$('mindtap-question-issues').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('popup/mindtap-issues.html')});
+$('mindtap-in-progress').onchange=()=>action('studyPanelPreference',{key:'includeInProgress',value:$('mindtap-in-progress').checked});
 $('pause-after-fill').onchange=async()=>{const value=$('pause-after-fill').checked,target=selected;await action('studyPanelPreference',{key:'pauseBeforeSubmit',value});if(!value&&target?.pageId===selected?.pageId&&snapshot?.preferences.pauseBeforeSubmit===false&&snapshot?.page.controls?.resume)await action('studyPanelCommand',{action:'resume'});};
+$('quiz-submission').onchange=()=>action('studyPanelCommand',{action:'quizSubmission',quizSubmission:{runId:snapshot?.page?.quizSubmission?.runId,enabled:$('quiz-submission').checked}});
 $('watch-automation').onchange=()=>action('studyPanelPreference',{key:'watchAutomation',value:$('watch-automation').checked});
 $('nerd-mode').onchange=()=>{nerdMode();chrome.storage.local.set({panelNerdMode:$('nerd-mode').checked}).catch(()=>{});};
 chrome.storage.local.get('panelNerdMode').then(data=>{$('nerd-mode').checked=data.panelNerdMode===true;nerdMode();}).catch(()=>{});
@@ -205,4 +264,14 @@ StudyTour.bind({openSettings:()=>settingsView(true),closeSettings:()=>settingsVi
 $('start-walkthrough').onclick=()=>{if(!StudyTour.start())error('Stop the current run and finish any answer edit before opening the walkthrough.');};
 
 $('canvas-course-all').onchange=()=>{const course=snapshot?.canvasCourse;if(!course)return;coursePicks=new Set($('canvas-course-all').checked?(course.courses||[]).map(c=>c.url):[]);for(const box of $('canvas-course-list').querySelectorAll('input'))box.checked=coursePicks.has(box.value);renderCoursePicker(course);};
+const testerAttemptOption=document.createElement('label');
+const testerAllowNewAttempt=document.createElement('input');
+testerAllowNewAttempt.type='checkbox';
+testerAttemptOption.append(testerAllowNewAttempt,document.createTextNode(' Allow new Connect attempts during inspection'));
+$('canvas-course-setup').append(testerAttemptOption);
+const typeTesterButton=document.createElement('button');typeTesterButton.textContent='Find sliders / drag questions (one-time)';typeTesterButton.className='secondary';typeTesterButton.onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'start',options:{tester:true,allowNewAttempt:testerAllowNewAttempt.checked,courses:[...coursePicks]}});$('canvas-course-setup').append(typeTesterButton);
 $('canvas-course-load').onclick=()=>action('studyCanvasCourseControl',{tab:snapshot?.canvasCourse?.tab,action:'courses'});
+
+async function showTestingTools(){const data=await chrome.storage.sync.get('featureSettings');const hidden=!StudyConfig.featureEnabled(data,'testingTools');typeTesterButton.hidden=hidden;testerAttemptOption.hidden=hidden;}showTestingTools();chrome.storage.onChanged.addListener((changes,area)=>{if(area==='sync'&&changes.featureSettings)showTestingTools();});
+
+$('mindtap-type-finder').onclick=async()=>{try{const result=await chrome.runtime.sendMessage({type:'mindtapInspectOpen',tab:snapshot?.page?.tab});if(!result?.received)throw Error(result?.error||'Could not open the finder.');}catch(e){error(e.message);}};

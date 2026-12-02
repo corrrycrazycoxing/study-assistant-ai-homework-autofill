@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Study Assistant \u2014 AI Homework Autofill",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "description": "Autofill supported homework fields on McGraw Connect, Pearson MyLab, Canvas and MindTap using ChatGPT, Gemini or DeepSeek.",
   "permissions": [
     "tabs",
@@ -26,11 +26,15 @@
     "https://notebooklm.google.com/*",
     "https://notebook.google.com/*",
     "https://api.github.com/*",
+    "https://vjt.modernhire.com/*",
     "https://connect.router.integration.prod.mheducation.com/*",
-    "https://csuchico.prevent.zone/*"
+    "https://csuchico.prevent.zone/*",
+    "https://targetcareers.hirevue.com/*",
+    "https://newconnect.mheducation.com/*"
   ],
   "optional_host_permissions": [
-    "https://docs.google.com/*"
+    "https://docs.google.com/*",
+    "https://login.pearson.com/*"
   ],
   "background": {
     "service_worker": "background/background.js"
@@ -64,8 +68,12 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
         "shared/config.js",
         "shared/pearson-course-ui.js",
+        "shared/added-courses.js",
+        "shared/course-agenda.js",
         "shared/course-ui.js",
         "content-scripts/pearson-course.js"
       ],
@@ -78,8 +86,12 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
         "shared/config.js",
         "shared/pearson-course-ui.js",
+        "shared/added-courses.js",
+        "shared/course-agenda.js",
         "shared/course-ui.js",
         "content-scripts/pearson-course-shell.js"
       ],
@@ -91,9 +103,13 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
         "shared/config.js",
         "shared/pacing.js",
         "shared/mindtap-course.js",
+        "shared/added-courses.js",
+        "shared/course-agenda.js",
         "shared/course-ui.js",
         "content-scripts/mindtap-course.js"
       ],
@@ -149,10 +165,12 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/config.js",
         "shared/security.js",
         "shared/platform.js",
         "shared/review.js",
+        "shared/preview.js",
         "shared/assignment-ui.js",
         "shared/monitor.js",
         "shared/pacing.js",
@@ -168,16 +186,19 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/config.js",
         "shared/security.js",
         "shared/platform.js",
         "shared/review.js",
+        "shared/preview.js",
         "shared/assignment-ui.js",
         "shared/monitor.js",
         "shared/pacing.js",
         "shared/media.js",
         "shared/mcgraw-schema.js",
         "content-scripts/mcgraw-map.js",
+        "content-scripts/canvas-map-submit.js",
         "content-scripts/ezto-mheducation.js"
       ],
       "all_frames": true,
@@ -190,10 +211,12 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/config.js",
         "shared/security.js",
         "shared/platform.js",
         "shared/review.js",
+        "shared/preview.js",
         "shared/assignment-ui.js",
         "shared/monitor.js",
         "shared/pacing.js",
@@ -212,10 +235,12 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/config.js",
         "shared/security.js",
         "shared/platform.js",
         "shared/review.js",
+        "shared/preview.js",
         "shared/assignment-ui.js",
         "shared/monitor.js",
         "shared/pacing.js",
@@ -235,16 +260,19 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/config.js",
         "shared/security.js",
         "shared/platform.js",
         "shared/review.js",
+        "shared/preview.js",
         "shared/assignment-ui.js",
         "shared/monitor.js",
         "shared/pacing.js",
         "shared/media.js",
         "shared/mindtap-fields.js",
         "shared/mindtap-graph.js",
+        "shared/mindtap-inspector.js",
         "content-scripts/mindtap.js"
       ],
       "all_frames": true,
@@ -258,6 +286,7 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "content-scripts/image-upload.js",
         "content-scripts/assistant.js"
       ]
@@ -269,6 +298,7 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/security.js",
         "shared/readings.js",
         "content-scripts/notebook-cleanup.js",
@@ -278,12 +308,31 @@
     },
     {
       "matches": [
+        "https://vjt.modernhire.com/vjta/*"
+      ],
+      "js": [
+        "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/config.js",
+        "shared/pacing.js",
+        "shared/hirevue-situation.js",
+        "shared/security.js",
+        "content-scripts/hirevue.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://*.instructure.com/*",
         "https://canvas.csuchico.edu/*"
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
         "shared/canvas-mcgraw-course.js",
+        "shared/added-courses.js",
+        "shared/course-agenda.js",
         "shared/course-ui.js",
         "content-scripts/canvas-mcgraw-course.js"
       ],
@@ -295,6 +344,8 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
         "shared/canvas-mcgraw-course.js",
         "content-scripts/canvas-mcgraw-router.js"
       ],
@@ -307,7 +358,21 @@
       ],
       "js": [
         "shared/build.js",
-        "content-scripts/canvas-mcgraw-gate.js"
+        "shared/floating-panel.js",
+        "content-scripts/canvas-mcgraw-gate.js",
+        "content-scripts/mcgraw-type-tester.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://targetcareers.hirevue.com/interviews/*"
+      ],
+      "js": [
+        "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/security.js",
+        "content-scripts/interview-helper.js"
       ],
       "run_at": "document_idle"
     },
@@ -317,6 +382,7 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "content-scripts/canvas-smartbook-welcome.js"
       ],
       "run_at": "document_idle"
@@ -327,11 +393,28 @@
       ],
       "js": [
         "shared/build.js",
+        "shared/floating-panel.js",
         "shared/security.js",
         "shared/prevent-zone.js",
         "content-scripts/prevent-zone.js"
       ],
       "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://newconnect.mheducation.com/student/results/*"
+      ],
+      "js": [
+        "shared/build.js",
+        "shared/floating-panel.js",
+        "shared/course-dates.js",
+        "shared/mcgraw-results.js",
+        "shared/added-courses.js",
+        "shared/course-agenda.js",
+        "shared/course-ui.js",
+        "content-scripts/mcgraw-results-tester.js"
+      ],
       "run_at": "document_idle"
     }
   ],

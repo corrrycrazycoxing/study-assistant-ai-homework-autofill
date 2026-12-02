@@ -1,6 +1,7 @@
-let fixtureEditor;window.StudyMonitor={setEditor:e=>fixtureEditor=e,setRecovery:()=>{},setReplacement:()=>{},notice:()=>{}};
+let fixtureEditor;window.StudyMonitor={setCourse:()=>{},setEditor:e=>fixtureEditor=e,setRecovery:()=>{},setReplacement:()=>{},notice:()=>{}};
 const boot=JSON.parse(sessionStorage.getItem('mindtap-reload-test')||'null');
-let listener,storageListener,index=boot?.index||0,scenario=boot?'reload':'save',run=boot?.run||null,prompts=boot?.prompts||[],saved=boot?.saved||[],graded=0,submitted=0;
+const listeners=[],listener=(...args)=>listeners.forEach(fn=>fn(...args));
+let storageListener,index=boot?.index||0,scenario=boot?'reload':'save',run=boot?.run||null,prompts=boot?.prompts||[],saved=boot?.saved||[],graded=0,submitted=0;
 const config={autoFill:false,pauseBeforeSubmit:false,showExplanation:true,gradeBeforeAdvance:false,pacingMode:'normal'};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const dropdown='<span class="q4-select-container"><span class="q4-select-label">Select an answer, dropdown menu 1</span><span class="q4-select-hitarea" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false"><span class="q4-select-content">&nbsp;</span></span><span class="q4-select-box-container" style="display:none"><ul class="q4-select-box" role="listbox"><li class="q4-select-box-option" role="option" aria-selected="false">households</li><li class="q4-select-box-option" role="option" aria-selected="false">firms</li></ul></span></span>';
@@ -11,7 +12,7 @@ const problems=[
 '<div class="q4-part"><div class="q4-task"><div class="q4-prompt">Complete this numeric, text, and native select fixture.</div><table><tr><td>Numeric result</td><td><span class="q4-numericEntry-control-span"><span class="q4-numericEntry-control"><input type="text" aria-label="Numeric result"></span></span></td></tr><tr><td>Short answer</td><td><input type="text" aria-label="Short answer"></td></tr><tr><td>Category</td><td><select aria-label="Category"><option value="">Choose</option><option value="91">Assets</option><option value="92">Liabilities</option></select></td></tr></table></div></div>'
 ];
 const answers=[{f0:'households',f1:'Factors',f2:'Goods',f3:['Shampoo','Sleep test'],f4:'True'},{f0:'3.5',f1:'example',f2:'Assets'}];
-window.chrome={storage:{local:{get:async()=>({studyOnboarding:{version:1,acknowledged:true,completed:true}})},sync:{get:async()=>({platformMode:'auto',platformSettings:{mindtap:{...config}}})},onChanged:{addListener:f=>storageListener=f}},runtime:{onMessage:{addListener:f=>listener=f},sendMessage:async m=>{
+window.chrome={storage:{local:{get:async()=>({studyOnboarding:{version:1,acknowledged:true,completed:true}})},sync:{get:async()=>({platformMode:'auto',platformSettings:{mindtap:{...config}}})},onChanged:{addListener:f=>storageListener=f}},runtime:{onMessage:{addListener:f=>listeners.push(f)},sendMessage:async m=>{
  if(m.type==='mindtapRunState')return run?{...run}:{running:false};
  if(m.type==='mindtapRunStart'){run={running:true,runId:'test-run',count:0,done:[],phase:'answer',lastKey:''};return run;}
  if(m.type==='mindtapRunStop'){run=null;return {received:true};}

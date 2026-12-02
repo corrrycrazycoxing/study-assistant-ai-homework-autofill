@@ -3,6 +3,7 @@
   function activity(s){
     const p=s.page,status=p?.status||'',run=s.run?.tab===p?.tab?s.run:null;
     if(!p)return {stage:null,label:'Connect an assignment to see progress'};
+    if(/^Course Auto is paused/i.test(status))return {stage:null,label:'Course Auto paused · resume when ready'};
     if(s.phase==='reloading')return {stage:1,label:'Tab reloading…'};
     if(s.phase==='vision')return {stage:0,label:'Reading the picture'};
     if(s.phase==='grounding')return {stage:1,label:'Checking assigned readings'};

@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const scope={usable:()=>true};vm.createContext(scope);vm.runInContext(fs.readFileSync('shared/mindtap-fields.js','utf8'),scope);
+const same=scope.StudyMindTapFields.sameNumber;
+for(const [a,b] of [['1,600','1600'],['1,600.50','1600.5'],['100%','100'],['0','0'],['-1,600','-1600'],['1.6e3','1600']])assert(same(a,b),a+' retains '+b);
+for(const [a,b] of [['1,600','160'],['1,6','16'],['','0'],['%','0'],['NaN','0'],['Infinity','Infinity'],['1e999','1e999'],['1.2.3','123']])assert(!same(a,b),a+' must not certify '+b);
+const source=fs.readFileSync('content-scripts/mindtap.js','utf8');vm.runInContext(source.slice(source.indexOf('  function retained('),source.indexOf('  let filling=')),scope);
+assert(scope.retained([{kind:'number',el:{value:'1,600'},value:'1600'}]),'production receipt accepts native grouping');
+assert(!scope.retained([{kind:'number',el:{value:'1,600'},value:'160'}]),'a changed answer still fails');
+console.log('PASS MindTap formatted numeric receipt, percent suffixes, exact values and malformed/blank rejection');

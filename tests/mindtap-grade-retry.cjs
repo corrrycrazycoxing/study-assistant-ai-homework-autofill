@@ -11,7 +11,7 @@ function environment({points=['1 / 1'],message='',retry=true,stopAt='',alreadyGr
  let root=old,graded=alreadyGraded;
  const next={click:()=>{clicks.push('next');root={...fresh,title:'6. Next problem'};}},save={click:()=>clicks.push('save')};
  const grade={click:()=>{clicks.push('grade');graded=true;}},another={click:()=>{clicks.push('retry');root=fresh;graded=false;}};
- const context={clean:value=>String(value??'').replace(/\s+/g,' ').trim(),visible:()=>true,running:true,generation:1,correction:null,retryCount:0,pending:{id:'original'},answer:{f0:'wrong'},done:new Set(),count:0,assignmentRun:false,courseRun:false,
+ const context={nextStepControl:()=>null,stepControl:()=>null,clean:value=>String(value??'').replace(/\s+/g,' ').trim(),visible:()=>true,running:true,generation:1,correction:null,retryCount:0,pending:{id:'original'},answer:{f0:'wrong'},done:new Set(),count:0,assignmentRun:false,courseRun:false,
   settings:{gradeBeforeAdvance:false},questionRoots:()=>[root],snapshot:r=>r,editable:()=>!graded,action:id=>id==='gradeItNowButtonDiv'?!graded?grade:null:id==='nextQuestionButtonDiv'?graded?next:null:id==='saveAndContinueButtonDiv'?save:id==='retryQuestionButtonDiv'?graded&&retry?another:null:null,
   update:async(phase,key,title)=>{updates.push({phase,key,title});if(phase===stopAt)context.running=false;},say:value=>states.push(value),waitFor:async read=>{if(!context.running)throw Error('Stopped.');const value=await read();if(!value)throw Error('timeout');return value;},waitForNextQuestion:async()=> 'question'};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('  function gradingResult('),source.indexOf('  async function waitForResumeTarget(')),context);
@@ -37,5 +37,15 @@ function environment({points=['1 / 1'],message='',retry=true,stopAt='',alreadyGr
  assert.equal(test.context.gradingResult(mixed).kind,'correct','graph-only answer tasks participate in the full-score task count');
  mixed.querySelectorAll=selector=>selector==='.q4-task-scoring'?[text('1 / 1'),text('0 / 1')]:selector==='.q4-task'?[{querySelectorAll:()=>[{closest:()=>null}]},{querySelectorAll:()=>[{tagName:'svg',closest:()=>null}]}]:[];
  assert.equal(test.context.gradingResult(mixed).kind,'incorrect','numeric correctness cannot hide a wrong graph');
+ const staticTasks=Array.from({length:3},()=>({querySelectorAll:()=>[]}));
+ const staticScores=staticTasks.map(task=>({...text('Points: 1 / 1'),closest:()=>task}));
+ const staticRoot=resultRoot([]);staticRoot.querySelectorAll=selector=>selector==='.q4-task-scoring'?staticScores:selector==='.q4-task'?staticTasks:[];
+ assert.equal(test.context.gradingResult(staticRoot).kind,'correct','actual Aplia graded results retain owned scores but remove every input');
+ staticScores[1].textContent='Points: 0 / 1';assert.equal(test.context.gradingResult(staticRoot).kind,'incorrect','a failed static task wins');staticScores[1].textContent='Points: 1 / 1';
+ staticScores.pop();staticTasks[2].querySelectorAll=()=>[{closest:()=>null}];assert.equal(test.context.gradingResult(staticRoot).kind,'','a remaining unscored input blocks completion');
+ staticTasks[2].querySelectorAll=()=>[];staticScores[0].closest=()=>null;assert.equal(test.context.gradingResult(staticRoot).kind,'','orphaned score blocks cannot certify unrelated static tasks');
+ const multi=resultRoot(['1 / 1','1 / 1','1 / 1'],{tasks:4});multi.innerText='STEP: 2 of 2 TOTAL SCORE: 4/4';
+ assert.equal(test.context.gradingResult(multi).kind,'correct','explicit final-step full total handles retained locked task markup');
+ for(const text of ['STEP: 1 of 2 TOTAL SCORE: 4/4','STEP: 2 of 2 TOTAL SCORE: 3/4','STEP: 2 of 2 TOTAL SCORE: 4/4 TOTAL SCORE: 4/4','STEP: 2 of 2']){multi.innerText=text;assert.equal(test.context.gradingResult(multi).kind,'','nonfinal, partial, ambiguous or missing totals cannot certify extra tasks');}
  console.log('PASS MindTap grade-first, scoped correctness, incorrect/native retry, exhausted/unclear Stop, interrupted transitions and no blind Next');
 })().catch(error=>{console.error(error);process.exitCode=1;});

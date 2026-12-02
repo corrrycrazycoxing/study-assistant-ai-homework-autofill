@@ -1,0 +1,33 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const list='https://newconnect.mheducation.com/student/results/156226274';
+const state={},created=[],closed=[],updated=[];let id=10;
+const tabs=new Map([[1,{id:1,url:list,windowId:3}]]);
+const ctx={URL,StudyBuild:{id:'build'},StudyConfig:{allowed:()=>true},config:async()=>({}),activeRun:async()=>null,chrome:{runtime:{id:'ext'},storage:{session:{get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,state[k]])),set:async values=>Object.assign(state,structuredClone(values))}},tabs:{create:async spec=>{const tab={...spec,id:id++};created.push(tab);tabs.set(tab.id,tab);return tab;},get:async id=>{if(!tabs.has(id))throw Error('closed');return tabs.get(id);},remove:async id=>{closed.push(id);tabs.delete(id);},update:async(id,spec)=>updated.push({id,...spec})}}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('shared/config.js','utf8'),ctx);for(const file of ['shared/mcgraw-results.js','background/mcgraw-results-tester.js'])vm.runInContext(fs.readFileSync(file,'utf8'),ctx);
+const R=ctx.StudyMcGrawResults,owner={id:'ext',frameId:0,url:list,tab:tabs.get(1)};
+const call=(type,extra={},sender=owner)=>ctx.mcgrawResultsTester({type,...extra},sender);
+function row(title,attempts){const toggle={},links=attempts.map(attempt=>({textContent:' View attempt '+attempt+' '}));return {querySelector:s=>s==='.result-title'?{textContent:title}:toggle,querySelectorAll:()=>links};}
+(async()=>{
+ assert.equal(R.listUrl('https://foreign.example/student/results/1'),null);assert.equal(R.listUrl(list+'?anything=1'),list);
+ const doc={querySelectorAll:()=>[row('Chapter 01 Problems',[1,2]),row('SmartBook CH02',[1]),row('Exam 1',[1]),row('Chapter 01 Problems',[1])]};
+ assert.equal(R.discover(doc).length,2,'SmartBook/exams excluded and attempt IDs deduplicated');assert.equal(R.target(doc,{title:'Chapter 01 Problems',attempt:1}),null,'duplicate assignment titles cannot launch by guessing');
+ assert(R.target({querySelectorAll:()=>[row('Chapter 01 Problems',[1,2])]}, {title:'Chapter 01 Problems',attempt:2}));
+ await call('mcgrawResultsStart',{items:R.discover(doc)});assert.equal(state.mcgrawResultsTester.items.length,2);assert.equal(created.length,0);
+ await call('mcgrawResultsState');assert.equal(created[0].url,list);assert.equal(created[0].openerTabId,1);assert.equal(updated.length,0,'original list is never navigated');
+ const worker={...owner,tab:tabs.get(10)};
+ assert((await call('mcgrawResultsState',{},worker)).worker);assert.equal((await call('mcgrawResultsLaunch',{title:'Other',attempt:1},worker)).received,false);
+ assert((await call('mcgrawResultsLaunch',{title:'Chapter 01 Problems',attempt:1},worker)).launch);assert.equal((await call('mcgrawResultsLaunch',{title:'Chapter 01 Problems',attempt:1},worker)).received,false,'attempt clicked once');
+ const player={...worker,url:'https://ezto.mheducation.com/ext/map/index.html#/activity/question-group/a'};tabs.set(10,{...worker.tab,url:player.url});
+ assert.equal(await call('canvasCourseInspect',{ready:true},{...player,tab:{id:99,windowId:3}}),null,'unowned review is ignored');
+ assert((await call('canvasCourseInspect',{ready:true},player)).inspect);
+ await call('canvasCourseInspectResult',{found:false,reason:'No matching field'},player);assert.equal(state.mcgrawResultsTester.phase,'returning');
+ await call('mcgrawResultsState');assert.deepEqual(closed,[10]);assert.equal(state.mcgrawResultsTester.index,1);assert.equal(created.length,2,'next attempt gets its own copy');assert(tabs.has(1));
+ await call('mcgrawResultsLaunch',{title:'Chapter 01 Problems',attempt:2},{...owner,tab:tabs.get(11)});
+ const next={...owner,tab:tabs.get(11),url:player.url};tabs.set(11,{...next.tab,url:next.url});await call('canvasCourseInspect',{ready:true},next);await call('canvasCourseInspectResult',{found:true,reason:'Slider',question:'3 of 5'},next);
+ await call('mcgrawResultsState');assert.equal(state.mcgrawResultsTester.phase,'found');assert(tabs.has(11),'found page retained');assert.equal(state.mcgrawResultsTester.issues.at(-1).question,'3 of 5');assert.equal(created.length,2);
+ await call('mcgrawResultsStop');assert.equal((await call('canvasCourseInspect',{ready:true},next)).inspect,false,'Stop wins before further navigation');
+ await call('mcgrawResultsStart',{items:[{title:'Chapter 2',attempt:1}]});await call('mcgrawResultsState');await ctx.mcgrawResultsTabClosed(12);assert.equal(state.mcgrawResultsTester.phase,'returning');await call('mcgrawResultsState');assert.equal(state.mcgrawResultsTester.phase,'done','review exit advances queue without depending on Canvas');
+ state.canvasMcGrawCourse={phase:'running',updated:Date.now()};await assert.rejects(call('mcgrawResultsStart',{items:[{title:'Chapter 2',attempt:1}]}),/Stop/);delete state.canvasMcGrawCourse;
+ await call('mcgrawResultsStart',{items:[{title:'Chapter 2',attempt:1}]});await call('mcgrawResultsState');state.mcgrawResultsTester.updated-=50000;await call('mcgrawResultsState');assert.equal(state.mcgrawResultsTester.phase,'done','launch timeout is banked and finished');
+ console.log('PASS McGraw Results tester: rendered attempt catalog, separate review tabs, ownership, replay, no-match cleanup, found-page retention, exit recovery, Stop and timeout');
+})().catch(error=>{console.error(error);process.exitCode=1;});

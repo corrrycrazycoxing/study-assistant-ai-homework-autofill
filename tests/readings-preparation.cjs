@@ -39,6 +39,39 @@ const book=path=>({id:'extension-id',tab:{id:created.at(-1).id},frameId:0,url:'h
  assert.equal((await tasks.handle({type:'canvasPrepareReadings',title:'Anything'},canvas)).skipped,true,'disabling NotebookLM also disables automatic preparation');
  context.StudyConfig.preferences=()=>({preferNotebook:true});context.openReadingNotebook=async()=>({tab:null});
  const loaded=await tasks.handle({type:'readingsFetchCatalog',url:docUrl},settings);assert(loaded.html);
+ const openSettings=await tasks.handle({type:'readingsOpenSettings'},canvas);assert(openSettings.received);assert.equal(created.at(-1).url,'chrome-extension://extension-id/popup/settings.html?platform=canvas&category=ai');created.length=0;
+ await assert.rejects(tasks.handle({type:'readingsOpenSettings'},{...canvas,id:'foreign'}),/supported Canvas/);
+ local.canvasReadings={docUrl,enabled:false,entries:[]};
+ const refreshed=await tasks.handle({type:'readingsFetchCatalog',refreshSaved:true,url:'https://docs.google.com/document/d/wrong/edit'},canvas);
+ assert.equal(refreshed.url,docUrl,'page refresh is restricted to the saved document');
+ local.canvasCourseIssueBank={'https://canvas.example.edu':{
+  repaired:{title:'La Guera',reason:'Skipped source preparation. No reading matches this Canvas quiz title.'},
+  unresolved:{title:'Missing reading',reason:'No reading matches this Canvas quiz title.'},
+  abbreviated:{title:'Understanding Anti',reason:'No reading matches this Canvas quiz title.'},
+  importFailure:{title:'La Guera',reason:'NotebookLM could not import the assigned website.'},
+  quotaFailure:{title:'La Guera',reason:'NotebookLM is full.'}
+ }};
+ const repaired=await tasks.handle({type:'readingsSaveCatalog',refreshSaved:true,url:docUrl,entries:catalog,enabled:true},canvas);
+ assert.equal(repaired.resolved,2,'only unique missing-title issues now matched by the catalog are cleared');
+ assert(!local.canvasCourseIssueBank['https://canvas.example.edu'].repaired);
+ assert(local.canvasCourseIssueBank['https://canvas.example.edu'].unresolved);
+ assert(local.canvasCourseIssueBank['https://canvas.example.edu'].importFailure);
+ assert(local.canvasCourseIssueBank['https://canvas.example.edu'].quotaFailure);
+ assert.equal(local.canvasReadings.parserVersion,api.catalogVersion);
+ local.canvasCourseIssueBank['https://canvas.example.edu'].ambiguous={title:'La Guera',reason:'No reading matches this Canvas quiz title.'};
+ const duplicate={...catalog[0],url:'https://drive.google.com/file/d/duplicate/view',key:'drive:duplicate'};
+ await tasks.handle({type:'readingsSaveCatalog',url:docUrl,entries:[...catalog,duplicate],enabled:false},settings);
+ assert(local.canvasCourseIssueBank['https://canvas.example.edu'].ambiguous,'ambiguous repaired titles stay banked');
+ await tasks.handle({type:'readingsSaveCatalog',url:docUrl,entries:catalog,enabled:false},settings);
+ assert(!local.canvasCourseIssueBank['https://canvas.example.edu'].ambiguous,'a later unique source repairs that issue');
+
+
+ assert.equal(local.canvasReadings.entries.length,3);assert.equal(local.canvasReadings.enabled,false,'explicit source loading cannot enable automatic finding');
+ await assert.rejects(tasks.handle({type:'readingsSaveCatalog',refreshSaved:true,url:'https://docs.google.com/document/d/wrong/edit',entries:catalog},canvas),/settings/);
+ await assert.rejects(tasks.handle({type:'readingsFetchCatalog',refreshSaved:true},{...canvas,id:'foreign'}),/settings/);
+ local.canvasReadings={docUrl,enabled:true,entries:catalog};
+
+ await assert.rejects(tasks.handle({type:'canvasPrepareReadings',title:'La Guera',freshNotebook:true},canvas),/bundled mock/);
  await assert.rejects(tasks.handle({type:'readingsFetchCatalog',url:docUrl},canvas),/settings/);
  local.canvasReadings.enabled=false;assert.equal((await tasks.handle({type:'canvasPrepareReadings',title:'La Güera'},canvas)).skipped,true);assert.equal(created.length,0);local.canvasReadings.enabled=true;
  local.canvasReadings.enabled=false;context.StudyConfig.preferences=()=>({preferNotebook:false});
@@ -82,21 +115,37 @@ const book=path=>({id:'extension-id',tab:{id:created.at(-1).id},frameId:0,url:'h
  local.readingNotebooks[docUrl+'|drive:book-a']={url:notebook.url,sourceName:'La Guera.pdf',createdByAutomation:true};
  await tasks.handle({type:'readingsCancel',id:reused.id},{...canvas,tab:{id:99}});assert.equal(session.readingsJob.phase,'opening','another tab cannot stop the job');
  await tasks.handle({type:'readingsCancel',id:reused.id},canvas);assert.equal(session.readingsJob.phase,'cancelled');
+ context.canvasMockSender=sender=>sender===canvas;
  const originalUrl=local.readingNotebooks[docUrl+'|drive:book-a'].url;
- const fresh=await tasks.handle({type:'canvasPrepareReadings',title:'Understanding Anti-Semitism'},canvas);
+ local.readingNotebooks[docUrl+'|drive:book-a|mock-test']={url:'https://notebook.google.com/notebook/previous-test',sourceName:'La Guera.pdf',createdByAutomation:true};
+ const fresh=await tasks.handle({type:'canvasPrepareReadings',title:'La Guera',freshNotebook:true},canvas);
+ assert.equal(session.readingsJob.notebookUrl,null);assert.equal(session.readingsJob.mappingKey,docUrl+'|drive:book-a|mock-test');
+ assert.equal(session.readingsJob.sourceName,'','a new empty notebook must import its source instead of waiting for the previous test notebook’s source');
+ delete local.readingNotebooks[docUrl+'|drive:book-a|mock-test'];
+ assert.equal(local.readingNotebooks[docUrl+'|drive:book-a'].url,originalUrl,'fresh disposable test does not overwrite the normal reading association');
  local.notebookCleanupPreferences={atLimit:true};context.chrome.tabs.query=async()=>[{url:originalUrl}];
  const quotaHome=book('/');
  await assert.rejects(tasks.handle({type:'readingsStep',id:fresh.id,step:'quota'},quotaHome),/No unused/,'an open source notebook is protected');
- context.chrome.tabs.query=async()=>[];
- const quota=await tasks.handle({type:'readingsStep',id:fresh.id,step:'quota',visibleNotebookUrls:[originalUrl]},quotaHome);assert.equal(quota.candidate.url,originalUrl);
+ session.quizNotebookUses={active:{url:originalUrl,base:'https://canvas.example.edu/courses/1/quizzes/2',tab:88,usedAt:Date.now()}};context.chrome.tabs.query=async()=>[{id:88,url:'https://canvas.example.edu/courses/1/quizzes/2/take'}];
+ await assert.rejects(tasks.handle({type:'readingsStep',id:fresh.id,step:'quota'},quotaHome),/No unused/,'an open quiz protects its notebook even when the notebook tab was closed');
+ delete session.quizNotebookUses;context.chrome.tabs.query=async()=>[];
+ const hidden='https://notebook.google.com/notebook/older-hidden';
+ local.readingNotebooks.hidden={url:hidden,createdByAutomation:true,createdAt:1};
+ local.readingNotebooks[docUrl+'|drive:book-a'].createdAt=2;
+ const unavailable=await tasks.handle({type:'readingsStep',id:fresh.id,step:'quota',visibleNotebookUrls:[]},quotaHome);
+ assert.equal(unavailable.waitingForCard,true);assert(!session.readingsJob.quotaAttempted);
+ const quota=await tasks.handle({type:'readingsStep',id:fresh.id,step:'quota',visibleNotebookUrls:[originalUrl]},quotaHome);
+ assert.equal(quota.candidate.url,originalUrl,'an older hidden notebook cannot block the visible eligible candidate');
+ await assert.rejects(tasks.handle({type:'readingsStep',id:fresh.id,step:'quotaRemoved'},quotaHome),/not authorized/);
  await assert.rejects(tasks.handle({type:'readingsStep',id:fresh.id,step:'quota'},quotaHome),/already ran/,'one deletion maximum per preparation');
  local.notebookCleanupPreferences.atLimit=false;
  await assert.rejects(tasks.handle({type:'readingsStep',id:fresh.id,step:'quotaConfirm'},quotaHome),/not enabled/,'revoked preference prevents confirmation');
  local.notebookCleanupPreferences.atLimit=true;
  await tasks.handle({type:'readingsStep',id:fresh.id,step:'quotaConfirm'},quotaHome);
- await tasks.handle({type:'readingsStep',id:fresh.id,step:'quotaRemoved'},quotaHome);assert(!local.readingNotebooks[docUrl+'|drive:book-a']);
+ await tasks.handle({type:'readingsStep',id:fresh.id,step:'quotaRemoved'},quotaHome);assert(!local.readingNotebooks[docUrl+'|drive:book-a']);assert.equal(local.readingNotebooks.hidden.url,hidden);
+ delete local.readingNotebooks.hidden;
  local.readingNotebooks[docUrl+'|drive:book-a']={url:originalUrl,sourceName:'La Guera.pdf',createdByAutomation:true};
- await tasks.handle({type:'readingsCancel',id:fresh.id},canvas);
+ await tasks.handle({type:'readingsCancel',id:fresh.id},canvas);context.canvasMockSender=()=>false;
  await assert.rejects(tasks.handle({type:'readingsStep',id:reused.id,step:'ready',sourceName:'La Guera.pdf'},book('/notebook/created-book')),/stopped/);
  await tasks.handle({type:'readingsPrepareSelected',key:'drive:book-b'},settings);await tasks.cancelAll();assert.equal(session.readingsJob.phase,'cancelled');
  await assert.rejects(tasks.handle({type:'readingsPrepareSelected',key:'drive:book-b',notebookUrl:'https://attacker.example/notebook/id'},settings),/valid NotebookLM/);
@@ -117,11 +166,63 @@ const book=path=>({id:'extension-id',tab:{id:created.at(-1).id},frameId:0,url:'h
  assert(closed.includes(normalCleanup.tab));assert(!closed.includes(notebook.tab.id),'a personal or unassociated notebook tab stays open');
  await tasks.handle({type:'canvasCleanupAfterUse',url:'https://notebook.google.com/notebook/untracked'},canvas);assert.equal(created.length,beforeCleanup+1,'untracked notebooks cannot trigger cleanup');
  local.notebookCleanupPreferences.afterUse=false;await tasks.handle({type:'canvasCleanupAfterUse',url:notebook.url},canvas);assert.equal(created.length,beforeCleanup+1,'disabled cleanup does not open a tab');
+ local.notebookCleanupPreferences.afterUse=true;context.canvasMockSender=s=>s===canvas;
+ local.readingNotebooks[docUrl+'|drive:book-a|mock-test']={url:'https://notebook.google.com/notebook/disposable',title:'Disposable reading',createdByAutomation:true};
+ const sourceTab=await context.chrome.tabs.create({url:'https://notebook.google.com/notebook/disposable'});
+ tabs.set(canvas.tab.id,{id:canvas.tab.id,url:canvas.url});
+ session.readingsJob={...session.readingsJob,phase:'ready',owner:{tab:canvas.tab.id,frame:canvas.frameId,url:canvas.url,documentId:canvas.documentId},bookTab:sourceTab.id,notebookUrl:sourceTab.url};
+ await tasks.handle({type:'canvasCleanupAfterUse',url:'https://notebook.google.com/notebook/disposable',deleteDisposable:true},canvas);
+ const deletion=session.disposableCleanup,cleaner=book('/');
+ await assert.rejects(tasks.handle({type:'readingsCleanupTest',id:deletion.id,step:'quota'}, {...cleaner,tab:{id:99}}),/authorization/);
+ await assert.rejects(tasks.handle({type:'readingsCleanupTest',id:deletion.id,step:'quotaRemoved'},cleaner),/out of order/);
+ for(const step of ['quota','quotaConfirm','quotaRemoved'])await tasks.handle({type:'readingsCleanupTest',id:deletion.id,step},cleaner);
+ assert(!closed.includes(sourceTab.id),'tab closure waits until the removal receipt is acknowledged');
+ for(const fn of scheduled.splice(0))await fn();
+ assert(closed.includes(sourceTab.id)&&closed.includes(deletion.tab),'successful disposable cleanup closes only its source and cleanup tabs');assert.equal(focused.at(-1),canvas.tab.id,'return to the originating mock quiz');
+ assert(!local.readingNotebooks[deletion.key]);assert(local.readingNotebooks[docUrl+'|drive:book-a'],'normal source notebook survives disposable test cleanup');
+ await assert.rejects(tasks.handle({type:'readingsCleanupTest',id:deletion.id,step:'quota'},cleaner),/authorization/,'authorization is one-shot');
  await tasks.handle({type:'canvasPrepareReadings',title:'La Guera'},canvas);
  context.chrome.tabs.sendMessage=async()=>({current:false});
  assert.equal((await tasks.handle({type:'readingsJob'},book('/notebook/created-book'))).job,null);
  assert.equal(session.readingsJob.phase,'cancelled','leaving or stopping the exact Canvas document releases its preparation job');
  local.canvasReadings.enabled=false;
  await assert.rejects(tasks.connection({readingNotebookUrl:notebook.url,quizTitle:'La Guera'},canvas),/disabled/);
+ context.chrome.tabs.sendMessage=async()=>({current:true});
+ await tasks.cancelAll();
+ for(const keep of [false,true])for(const error of ['NotebookLM is full. No eligible notebook card could be verified.','Notebook cleanup controls did not become ready.']){
+  const stalled=await tasks.handle({type:'canvasPrepareReadings',title:'Transfeminist Puerto Rico',loadSource:true},canvas);
+  const home=book('/'),tab=tabs.get(home.tab.id);
+  assert.equal(tab.url,home.url);
+  await tasks.handle({type:'readingsStep',id:stalled.id,step:'failed',error},home);
+  if(keep)tab.pendingUrl='https://notebook.google.com/notebook/user-opened';
+  const recovered=await tasks.handle({type:'readingsRecoverImport'},canvas);
+  assert.equal(recovered.owned,true);
+  assert.equal(tabs.has(tab.id),keep,'retry closes only its unchanged, quota-blocked home tab');
+ }
+ context.chrome.tabs.query=async()=>[...tabs.values()];
+ const deleteUrl='https://notebook.google.com/notebook/manual-delete';
+ local.readingNotebooks.deleteMe={url:deleteUrl,title:'Delete fixture',createdByAutomation:true};
+ const cleanupHome={id:'extension-id',tab:{id:777},frameId:0,documentId:'cleanup-doc',url:'https://notebook.google.com/'};
+ tabs.set(777,{id:777,url:cleanupHome.url});
+ const deletionStep=(step,extra={})=>({type:'readingsCleanupDelete',url:deleteUrl,step,...extra});
+ await assert.rejects(tasks.handle(deletionStep('quota'),{...cleanupHome,id:'other'}),/Open NotebookLM/);
+ await assert.rejects(tasks.handle(deletionStep('quota'),{...cleanupHome,url:'https://attacker.example/'}),/Open NotebookLM/);
+ await assert.rejects(tasks.handle(deletionStep('quota',{url:'https://notebook.google.com/notebook/personal'}),cleanupHome),/ownership/);
+ tabs.set(778,{id:778,url:deleteUrl});
+ await assert.rejects(tasks.handle(deletionStep('quota'),cleanupHome),/another tab/);tabs.delete(778);
+ session.quizNotebookUses={active:{url:deleteUrl,tab:779,base:'https://canvas.example.edu/courses/1/quizzes/9',usedAt:Date.now()}};
+ tabs.set(779,{id:779,url:session.quizNotebookUses.active.base+'/take'});
+ await assert.rejects(tasks.handle(deletionStep('quota'),cleanupHome),/active quiz/);tabs.delete(779);session.quizNotebookUses={};
+ const action=await tasks.handle(deletionStep('quota'),cleanupHome);
+ assert.equal(action.candidate.url,deleteUrl);
+ await assert.rejects(tasks.handle(deletionStep('quotaRemoved',{id:action.id}),cleanupHome),/out of order/);
+ await assert.rejects(tasks.handle(deletionStep('quotaConfirm',{id:action.id}),{...cleanupHome,documentId:'reloaded'}),/expired/);
+ tabs.set(778,{id:778,pendingUrl:deleteUrl,url:'about:blank'});
+ await assert.rejects(tasks.handle(deletionStep('quotaConfirm',{id:action.id}),cleanupHome),/another tab/);tabs.delete(778);
+ await tasks.handle(deletionStep('quotaConfirm',{id:action.id}),cleanupHome);
+ await assert.rejects(tasks.handle(deletionStep('quotaConfirm',{id:action.id}),cleanupHome),/out of order/);
+ await tasks.handle(deletionStep('quotaRemoved',{id:action.id}),cleanupHome);
+ assert(!local.readingNotebooks.deleteMe,'the removal receipt clears the verified association');
+ await assert.rejects(tasks.handle(deletionStep('quotaRemoved',{id:action.id}),cleanupHome),/ownership/);
  console.log('PASS reading-list title/link parsing, exact and ambiguous matches, scoped preparation, durable notebook reuse, source selection and cancellation');
 })().catch(error=>{console.error(error);process.exitCode=1;});

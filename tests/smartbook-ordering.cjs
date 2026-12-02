@@ -3,14 +3,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('content-scripts/mheducation.js', 'utf8');
 const routine = source.slice(source.indexOf('function getOrderingItems('), source.indexOf('function getMatchingComponent('));
-function fixture({reject = false, cancel = false, resetOnPickup = false, changed = false, duplicate = false, deferred = false} = {}) {
+function fixture({reject = false, cancel = false, resetOnPickup = false, changed = false, duplicate = false, deferred = false, targetStartsAtFirst = false} = {}) {
   let order = ['investing', 'operating', 'financing', 'combine'];
   const events = [];
   let picked = false, current = true, destination = -1;
   const component = {};
   const container = {
     isConnected: true,
-    querySelector: () => component,
+    querySelector: selector => selector.includes('droppableContainer--keyboard-target') ? (picked && targetStartsAtFirst ? {id:order[destination]} : null) : component,
     querySelectorAll: () => order.map(id => ({
       id, getAttribute: () => null, focus() {},
       text: duplicate && id === 'operating' ? 'investing' : id,
@@ -21,7 +21,7 @@ function fixture({reject = false, cancel = false, resetOnPickup = false, changed
         if (e.key === ' ') {
           picked = !picked;
           if (picked && resetOnPickup) order = [id, ...order.filter(x => x !== id)];
-          if (picked) destination = order.indexOf(id);
+          if (picked) destination = targetStartsAtFirst ? 0 : order.indexOf(id);
           else if (deferred && !reject) { order.splice(order.indexOf(id), 1); order.splice(destination, 0, id); }
         } else if (picked && !reject) {
           const from = deferred ? destination : order.indexOf(id), to = from + (e.key === 'ArrowUp' ? -1 : 1);
@@ -49,8 +49,10 @@ function fixture({reject = false, cancel = false, resetOnPickup = false, changed
   const signatureSource = source.slice(source.indexOf('function getQuestionSignature('), source.indexOf('function waitForMcGrawNextQuestion('));
   const signatureContext = vm.createContext({detectQuestionType: () => 'sortable', normalizeChoiceText: text => text.trim(), getOrderingItems: root => root.items, getMatchingChoiceText: item => item.text});
   vm.runInContext(signatureSource, signatureContext);
-  const root = {items:[{id:'a',text:'First'},{id:'b',text:'Second'}],querySelector:()=>({textContent:'Arrange steps'})};
+  const root = {querySelectorAll(){return this.items;},items:[{id:'a',text:'First'},{id:'b',text:'Second'}],querySelector:()=>({textContent:'Arrange steps'})};
   const before = signatureContext.getQuestionSignature(root);
+  root.items.forEach(item=>{item.id='';});
+  assert.equal(signatureContext.getQuestionSignature(root),before,'scored ordering removes drag IDs without changing question identity');
   root.items.reverse();
   assert.equal(signatureContext.getQuestionSignature(root), before, 'own reordering must not invalidate the pending question');
   root.items[0] = {id:'different',text:'Changed choice'};
@@ -65,6 +67,9 @@ function fixture({reject = false, cancel = false, resetOnPickup = false, changed
   assert.equal(normal.events.length, count, 'already ordered answers are untouched');
   const delayed = fixture({deferred:true});
   assert.equal(await delayed.fill(['combine', 'operating', 'investing', 'financing']), true, 'verify order after drop when arrow movement only changes the keyboard target');
+  const firstTarget = fixture({deferred:true, targetStartsAtFirst:true});
+  assert.equal(await firstTarget.fill(['combine', 'operating', 'investing', 'financing']), true, 'McGraw starts the highlighted destination at row zero independently of the picked-up choice');
+  assert.deepEqual(firstTarget.order(), ['combine', 'operating', 'investing', 'financing']);
   const reset = fixture({resetOnPickup:true});
   assert.equal(await reset.fill(['combine', 'financing', 'operating', 'investing']), true, 're-read order after pickup');
   for (const answer of [['operating'], ['operating','operating','financing','combine'], ['operat','investing','financing','combine'], 'operating, investing, financing, combine']) {

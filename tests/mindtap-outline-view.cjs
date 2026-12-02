@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const shared=fs.readFileSync('shared/mindtap-course.js','utf8'),ui=fs.readFileSync('content-scripts/mindtap-course.js','utf8');
 const prepareCode=ui.slice(ui.indexOf('  async function prepareOutline(){'),ui.indexOf('  function outlineHint()'));
-function fixture({stuck=false,withTab=true,status='Not started',score=''}={}){
+function fixture({stuck=false,withTab=true,tabDelay=0,status='Not started',score=''}={}){
  let selected=false,requested=false,expanded=false,ticks=0,tabClicks=0,expandClicks=0;
  const visible=()=>selected&&expanded;
  const tab={textContent:'',innerText:'',disabled:false,getAttribute:name=>name==='aria-label'?'Outline View':name==='aria-selected'?String(selected):null,getClientRects:()=>[{}],closest:()=>null,click:()=>{requested=true;tabClicks++;}};
@@ -11,7 +11,7 @@ function fixture({stuck=false,withTab=true,status='Not started',score=''}={}){
  const row={textContent:`Chapter 13 Homework ${status} COUNTS TOWARDS GRADE ${score}`,classList:{contains:name=>name==='activity-activityType-2'},closest:selector=>selector==='.topic-level-3'?section:null,querySelector:()=>null};
  const activity={id:'activity-heading-1301',innerText:'Chapter 13 Homework',textContent:'Chapter 13 Homework',disabled:false,getAttribute:()=>null,getClientRects:()=>visible()?[{}]:[],closest:selector=>selector==='.activity-activityType-2'||selector==='li'?row:null};
  const elements={'activity-status-1301':{textContent:status},'activity-gradable-1301':{textContent:'COUNTS TOWARDS GRADE'},outlineViewPane:{getAttribute:()=>String(selected),click:()=>{throw Error('The content pane is not the tab');}}};
- const document={getElementById:id=>elements[id]||null,querySelectorAll:selector=>selector==='*'?[]:selector.includes('activity-heading-')?[activity]:selector.includes('iframe')||selector.includes('ActivityFrameHeader')?[]:selector.includes('[role="tab"]')?(withTab?[hiddenTab,tab,expand]:[expand]):[expand]};
+ const document={getElementById:id=>elements[id]||null,querySelectorAll:selector=>selector==='*'?[]:selector.includes('activity-heading-')?[activity]:selector.includes('iframe')||selector.includes('ActivityFrameHeader')?[]:selector.includes('[role="tab"]')?(withTab&&ticks>=tabDelay?[hiddenTab,tab,expand]:[expand]):[expand]};
  const statuses=[];
  const context={document,Error,clean:value=>String(value||'').replace(/\s+/g,' ').trim(),status:text=>statuses.push(text),wait:async()=>{ticks++;if(requested&&!stuck&&ticks>=2)selected=true;}};
  vm.createContext(context);vm.runInContext(shared+prepareCode,context);
@@ -22,6 +22,8 @@ function fixture({stuck=false,withTab=true,status='Not started',score=''}={}){
  const hidden=calendar.context.StudyMindTapCourse.scan(calendar.context.document)[0];assert.equal(hidden.visible,false);assert.equal(hidden.category,'apply','section metadata comes from textContent even while calendar hides the outline');assert.equal(calendar.context.StudyMindTapCourse.eligible(hidden),false,'hidden rows remain excluded');
  assert.equal(calendar.context.StudyMindTapCourse.hasOutline(calendar.context.document),true,'a calendar course page with an Outline View tab exposes Course Mode');
  await calendar.context.prepareOutline();assert.deepEqual(calendar.state(),{selected:true,expanded:true,tabClicks:1,expandClicks:1});assert(calendar.statuses.some(text=>/Switching/.test(text)));
+ const delayed=fixture({tabDelay:60});
+ await delayed.context.prepareOutline();assert.deepEqual(delayed.state(),{selected:true,expanded:true,tabClicks:1,expandClicks:1},'late calendar controls are detected and switched after the old three-second timeout');
  const scanned=calendar.context.StudyMindTapCourse.scan(calendar.context.document);assert.equal(scanned.filter(item=>calendar.context.StudyMindTapCourse.eligible(item)).length,1,'the visible, unstarted grade-counting homework is eligible only after the real view switch');
  await calendar.context.prepareOutline();assert.equal(calendar.state().tabClicks,1,'an already selected outline is not toggled again');
  for(const score of ['--/50 points','— / 50 points']){const due=fixture({status:'Due soon',score});due.visible();const candidate=due.context.StudyMindTapCourse.scan(due.context.document)[0];assert.equal(candidate.requiresStartVerification,true);assert.equal(due.context.StudyMindTapCourse.eligible(candidate),true,'unscored Due soon rows enter overview inspection');}

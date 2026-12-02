@@ -7,8 +7,11 @@
     if(window!==window.top||location.pathname!=='/app/')return;
     const title=clean(document.querySelector('h2')?.innerText||document.querySelector('h2')?.textContent),text=clean(document.body.innerText);const smartbook=/\bSmartBook 2\.0\b/i.test(text)||/\bSmartBook\b/i.test(title);if(!title)return;
     const controls=[...document.querySelectorAll('button,a')].filter(e=>visible(e)&&/^(?:begin|resume|continue(?: assignment)?|view results|review(?: assignment)?)$/i.test(clean(e.innerText||e.textContent)));if(controls.length!==1)return;
+    // Completed/past-due covers can omit attempt counts entirely. Only the
+    // read-only results/review action may proceed without that metadata; the
+    // background still verifies title, owning queue, tab and tester mode.
     const action=clean(controls[0].innerText||controls[0].textContent);
-    if(!smartbook&&C.attempts(text)===null)return;
+    if(!smartbook&&C.attempts(text)===null&&!/^(?:view results|review(?: assignment)?)$/i.test(action))return;
     const result=await send('canvasCourseCover',{title,smartbook,attempts:text.slice(0,10000),action});
     if(result?.start){acted=true;controls[0].click();}else if(result?.skip||result?.verified)acted=true;
   }catch{}finally{busy=false;}}

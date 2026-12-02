@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const quiz='https://demo.instructure.com/courses/1/quizzes/2',url='https://notebook.google.com/notebook/managed';
+const quiz='https://canvas.csuchico.edu/courses/1/quizzes/2',url='https://notebook.google.com/notebook/managed';
 const local={readingNotebooks:{managed:{url,title:'Reading',createdByAutomation:true},personal:{url:'https://notebook.google.com/notebook/personal',createdByAutomation:false}},notebookCleanupPreferences:{afterSubmit:true}},session={},tabs=new Map(),created=[],removed=[],timers=[];let next=20;
 const area=data=>({get:async()=>structuredClone(data),set:async values=>Object.assign(data,structuredClone(values)),remove:async key=>delete data[key]});
 const chrome={runtime:{id:'ext',getURL:path=>'chrome-extension://ext/'+path},storage:{local:area(local),session:area(session)},tabs:{get:async id=>tabs.get(id),query:async()=>[...tabs.values()],create:async options=>{const tab={id:next++,...options};tabs.set(tab.id,tab);created.push(tab);return tab;},update:async(id,values)=>Object.assign(tabs.get(id),values),remove:async id=>{removed.push(id);tabs.delete(id);}}};
@@ -16,11 +16,21 @@ assert.equal(Q.submitted(doc({'#quiz-submitted,[data-quiz-submitted="true"]':{ge
 (async()=>{
  tabs.set(1,{id:1,url:quiz+'/take'});tabs.set(10,{id:10,url});session.readingsJob={phase:'ready',sourceName:'Reading.pdf',notebookUrl:url,bookTab:10,owner:{tab:1,url:quiz}};
  assert.equal((await L.handle({type:'canvasQuizTrackPrepared'},sender())).received,true,'native Take Quiz also retains the prepared notebook');
- assert.equal((await L.handle({type:'canvasQuizTrackPrepared'},sender('https://demo.instructure.com/courses/1/quizzes/999/take'))).skipped,true,'another quiz cannot claim the preparation');
+ assert.equal((await L.handle({type:'canvasQuizTrackPrepared'},sender('https://canvas.csuchico.edu/courses/1/quizzes/999/take'))).skipped,true,'another quiz cannot claim the preparation');
  await L.recordUse(sender(),url,10);assert(session.quizNotebookUses['1|'+quiz]);assert.equal(created.length,0,'using or filling a quiz cannot trigger cleanup');
  assert.equal((await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz))).received,false);
+ const auto=await L.handle({type:'canvasQuizSubmitIntent',automatic:true},sender());
+ assert.equal(typeof auto.id,'string');
+ const cancel={type:'canvasQuizSubmitCancel',id:auto.id};
+ await L.handle(cancel,{...sender(),documentId:'previous'});
+ assert.equal(session.quizSubmitIntents['1|'+quiz].id,auto.id,'a different document cannot cancel the intent');
+ await L.handle(cancel,sender());
+ assert.equal((await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz))).received,false,'cancelled auto-submit cannot confirm prior Canvas results');
+ const pendingAuto=await L.handle({type:'canvasQuizSubmitIntent',automatic:true},sender());
  await L.handle({type:'canvasQuizSubmitIntent'},sender());
- session.canvasMcGrawCourse={includeCanvasQuizzes:true,tab:1,quizBase:quiz,phase:'quiz-running',listUrl:'https://demo.instructure.com/courses/1/assignments'};
+ await L.handle({type:'canvasQuizSubmitCancel',id:pendingAuto.id},sender());
+ assert.equal(session.quizSubmitIntents['1|'+quiz].id,null,'a newer manual submission keeps its intent');
+ session.canvasMcGrawCourse={includeCanvasQuizzes:true,tab:1,quizBase:quiz,phase:'quiz-running',listUrl:'https://canvas.csuchico.edu/courses/1/assignments'};
  tabs.get(1).url=quiz;
  const done=await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz));assert.equal(done.opened,true);assert(removed.includes(10),'only the owned preparation tab closes');assert.equal(session.canvasMcGrawCourse.phase,'returning');
  assert.equal(created.length,1);const task=session.afterUseCleanup;assert(task.automatic);assert.match(tabs.get(task.tab).url,/studyCleanupSubmit=1/);
@@ -36,7 +46,7 @@ assert.equal(Q.submitted(doc({'#quiz-submitted,[data-quiz-submitted="true"]':{ge
  // Submission results also advance course runs that used a regular chatbot.
  delete session.quizNotebookUses;
  delete session.quizSubmitIntents;
- const reset=()=>{session.canvasMcGrawCourse={includeCanvasQuizzes:true,tab:1,quizBase:quiz,phase:'quiz-running',listUrl:'https://demo.instructure.com/courses/1/assignments'};};
+ const reset=()=>{session.canvasMcGrawCourse={includeCanvasQuizzes:true,tab:1,quizBase:quiz,phase:'quiz-running',listUrl:'https://canvas.csuchico.edu/courses/1/assignments'};};
  reset();assert.equal((await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz))).received,false);assert.equal(session.canvasMcGrawCourse.phase,'quiz-running','old history without current intent cannot advance');
  assert.equal((await L.handle({type:'canvasQuizSubmitIntent'},sender(quiz))).received,false,'overview cannot create submit intent');
  await L.handle({type:'canvasQuizSubmitIntent'},sender());assert.equal(session.canvasMcGrawCourse.phase,'quiz-running','intent alone never advances');
@@ -49,6 +59,13 @@ assert.equal(Q.submitted(doc({'#quiz-submitted,[data-quiz-submitted="true"]':{ge
  assert.equal((await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz))).received,false,'expired intent cannot accept old history');
  await L.handle({type:'canvasQuizSubmitIntent'},sender());reset();session.canvasMcGrawCourse.tab=99;session.autoRun={platform:'pearson',tab:1,url:quiz+'/take'};
  await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz));assert.equal(session.canvasMcGrawCourse.phase,'quiz-running','a different queue owner cannot advance');assert.equal(session.autoRun.platform,'pearson','another platform retains its run');
+ reset();session.canvasMcGrawCourse.phase='quiz-review';
+ delete session.quizSubmitIntents['1|'+quiz];
+ assert.equal((await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz))).received,false);
+ assert.equal(session.canvasMcGrawCourse.phase,'quiz-review','old results do not release manual review');
+ await L.handle({type:'canvasQuizSubmitIntent'},sender());
+ await L.handle({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true},sender(quiz));
+ assert.equal(session.canvasMcGrawCourse.phase,'returning','a confirmed manual submit releases Course Auto');
  // Closing the used source tab does not depend on the latest preparation job.
  local.notebookCleanupPreferences={};delete session.canvasMcGrawCourse;
  tabs.set(40,{id:40,url});tabs.set(41,{id:41,url});tabs.set(42,{id:42,url:'https://notebook.google.com/notebook/unrelated'});

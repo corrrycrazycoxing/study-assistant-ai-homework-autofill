@@ -29,7 +29,7 @@ const untouched='This question has 3 attempts. Attempt 1 not started. Attempt 2 
  assert.equal((await call('mindtapCourseReady',{...overview,tab:{...overview.tab,url:host.url+'&id=9999'}},evidence)).start,undefined,'the outer activity ID must match the queued assignment');
  assert.equal((await call('mindtapCourseReady',{...overview,tab:{...overview.tab,url:overview.tab.url.replace('deploymentId=123','deploymentId=999')}},evidence)).start,undefined,'another course cannot authorize the overview');
  assert.equal((await call('mindtapCourseReady',overview,evidence)).start,true,'untouched native overview evidence permits Auto');
- assert.equal((await call('mindtapCourseReady',question)).start,true,'verified course question transitions keep Auto');
+ const continuation=await call('mindtapCourseReady',question);assert.equal(continuation.start,false,'a running course is not a fresh start permission on page mount');assert.equal(continuation.continuation,true,'verified context remains available to a separately validated transition');
  assert.equal((await call('mindtapCourseReady',{...question,tab:{...question.tab,url:host.url+'&id=9999'}})).received,false,'verification does not carry into another activity');
  assert.equal((await call('mindtapCourseReady',{...question,frameId:9})).received,false,'other frames cannot use the verification');
  assert.equal((await call('mindtapCourseReady',{...question,url:question.url.replace('course-a','course-b')})).received,false,'other course contexts cannot use the verification');

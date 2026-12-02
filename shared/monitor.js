@@ -2,13 +2,13 @@
    directly; commands use the existing, guarded adapter controls. */
 (() => {
   if(globalThis.StudyMonitor)return;
-  const pageId=crypto.randomUUID();let platform=null,recover=null,replaceStart=null,editor=null,lastPresence=0,stoppedNotice='',bound=false,commandBusy=false,retired=false,heartbeat=null,messageListener=null,registration=null,presentation=null,observation={},course=null,courseStop=null,previewNotice='',reporting=false;
-  const leases=new Set();let connectListener=null,acknowledged=false,welcomeHost=null,storageListener=null;
+  const pageId=crypto.randomUUID();let platform=null,recover=null,replaceStart=null,editor=null,lastPresence=0,stoppedNotice='',bound=false,commandBusy=false,retired=false,heartbeat=null,messageListener=null,registration=null,presentation=null,observation={},course=null,courseStop=null,courseContinue=null,previewNotice='',reporting=false;
+  const leases=new Set();let connectListener=null,acknowledged=false,welcomeHost=null,storageListener=null,quizSubmission=null;
   const definitions=[
     ['study-connect-assistant','mcgraw',{start:'[data-start]',ask:'[data-ask]',fill:'[data-fill]',resume:'[data-resume]',stop:'[data-stop]'},'[data-status]','[data-preview]'],
     ['mylab-assistant-panel','pearson',{start:'#start',ask:'#ask',fill:'#apply',resume:'#resume',stop:'#assignment-controls:not([hidden]) #stop,#course-auto-view:not([hidden]) #stop-course-auto'},'#status','#preview'],
     ['canvas-assistant-panel','canvas',{start:'#start',ask:'#ask',fill:'#fill',resume:'#resume',stop:'#stop',cancel:'#cancel'},'#status','#preview'],
-    ['mindtap-assistant-panel','mindtap',{start:'#run-assignment:not([hidden]),#start:not([hidden])',ask:'#ask',fill:'#fill',resume:'#resume',stop:'#stop',cancel:'#cancel'},'#status','#preview']
+    ['mindtap-assistant-panel','mindtap',{skip:'#skip',start:'#run-assignment:not([hidden]),#start:not([hidden])',ask:'#ask',fill:'#fill',resume:'#resume',stop:'#stop',cancel:'#cancel'},'#status','#preview']
   ];
   const trim=(s,n=3000)=>String(s||'').trim().slice(0,n);
   const reloadNotice='Extension updated or reloaded. Refresh this assignment and your AI tabs to reconnect.';
@@ -33,7 +33,8 @@
     const courseView=v.modern?v.root.getElementById('course-auto-view'):null;
     const nativeCourse=courseView&&!courseView.hidden?{label:trim(v.root.getElementById('course-current-assignment')?.textContent),total:Number(v.root.getElementById('course-total-progress')?.max||1),done:Number(v.root.getElementById('course-total-progress')?.value||0)}:null;
     if(course&&courseStop&&!retired)controls.stop=true;
-    return {pageId,buildId:globalThis.StudyBuild?.id,course:nativeCourse||course||observation.course||null,replace:replace?{checked:replace.checked}:null,platform:v.platform,kind:v.modern?'modern':'legacy',status:stoppedNotice||trim(v.modern?v.root.querySelector(v.status)?.textContent:registered?.status),preview:v.modern?trim(v.root.querySelector(v.preview)?.textContent,12000):trim(registered?.preview||previewNotice,12000),controls,
+    if(course?.review&&courseContinue&&!retired)controls.resume=true;
+    return {pageId,buildId:globalThis.StudyBuild?.id,course:nativeCourse||course||observation.course||null,quizSubmission:retired?null:quizSubmission?.read(),replace:replace?{checked:replace.checked}:null,platform:v.platform,kind:v.modern?'modern':'legacy',status:stoppedNotice||trim(v.modern?v.root.querySelector(v.status)?.textContent:registered?.status),preview:v.modern?trim(v.root.querySelector(v.preview)?.textContent,12000):trim(registered?.preview||previewNotice,12000),controls,
       timer:t?{label:trim(t.getElementById('label')?.textContent,500),note:trim(t.getElementById('note')?.textContent,500),pauseLabel:trim(t.getElementById('pause')?.textContent,80),progress:Number(t.getElementById('progress')?.value||0)}:null,recoverable:!retired&&!!recover};
   }
   function welcome(){
@@ -54,7 +55,7 @@
     if(v.modern)v.host.style.display='none';
     if(!presentation?.host?.isConnected)presentation=StudyAssignmentUI.create({command,openPanel:()=>chrome.runtime.sendMessage({type:'studyOpenPanel'}).catch(()=>{}),replace:value=>{const input=view()?.root.querySelector('[data-replace],#replace');if(input&&input.checked!==value)input.click();}});
     for(const timer of [v.root.querySelector('.study-pacing'),document.querySelector('body > .study-pacing')].filter(Boolean))timer.style.display='none';
-    const state=read();if(state)presentation.render(state,observation);
+    const state=read();if(state)presentation.render(observation.course&&!state.controls.stop?{...state,controls:{...state.controls,stop:true}}:state,observation);
     presentation.visibility(acknowledged&&leases.size===0&&!lastPresence&&observation.owner!==false);
     for(const toolbar of document.querySelectorAll('.study-pace-controls')){toolbar.hidden=retired||observation.owner===false;const start=toolbar.shadowRoot?.getElementById('quick-start');if(start)start.disabled=retired||!state?.controls.start;}
   }
@@ -78,12 +79,20 @@
     if(v.modern){const status=v.root.querySelector(v.status);if(status)status.textContent=reloadNotice;for(const selector of Object.values(v.buttons)){const button=v.root.querySelector(selector);if(button)button.disabled=true;}}
     for(const toolbar of document.querySelectorAll('.study-pace-controls'))toolbar.hidden=true;
     presentation?.retire({...read(),status:reloadNotice,controls:{}});
+    // MindTap's outer course shell owns the single reload notice once the
+    // iframe heartbeat stops. Keeping this retired copy visible duplicates it.
+    if(v.platform==='mindtap'&&course)presentation?.visibility(false);
     for(const timer of [v.root.querySelector('.study-pacing'),document.querySelector('body > .study-pacing')].filter(Boolean))timer.hidden=true;
   }
-  async function command(action){
+  async function command(action,options){
     if(retired||!contextAlive()){retire();throw Error(reloadNotice);}
     if(!acknowledged&&!['stop','timerStop'].includes(action))throw Error(StudyConfig.onboardingMessage);
     if(commandBusy&&!['stop','timerStop'].includes(action))throw Error('Recovery is in progress. Use Stop all to cancel.');stoppedNotice='';if(['start','ask'].includes(action))previewNotice='';const v=view();if(!v)throw Error('The assignment controls are not loaded. Reload the assignment.');
+    if(action==='quizSubmission'){
+      if(v.platform!=='canvas'||!quizSubmission)throw Error('Auto-submit is unavailable for this assignment.');
+      quizSubmission.change(options);
+      return;
+    }
     if(action==='recover'){if(!recover)throw Error('This adapter cannot restore saved progress. Start from the current question.');commandBusy=true;try{return await recover();}finally{commandBusy=false;}}
     if(action==='replaceStart'){if(!read().controls.replaceStart)throw Error('There is no answer conflict to replace.');commandBusy=true;try{return await replaceStart();}finally{commandBusy=false;}}
     if(action==='timerPause'||action==='timerContinue'||action==='timerStop'){
@@ -91,8 +100,9 @@
       if(!timer||timer.hidden)throw Error('There is no active countdown.');
       timer.shadowRoot.getElementById({timerPause:'pause',timerContinue:'continue',timerStop:'stop'}[action]).click();return;
     }
+    if(action==='resume'&&course?.review&&courseContinue)return courseContinue();
     if(action==='stop'&&course&&courseStop)return courseStop();
-    if(action==='stop'&&observation.course)await chrome.runtime.sendMessage({type:'canvasCoursePlayerStop'}).catch(()=>{});
+    if(action==='stop'&&observation.course){await chrome.runtime.sendMessage({type:'canvasCoursePlayerStop'}).catch(()=>{});if(!read()?.controls.stop)return;}
     if(v.registered){if(!read().controls[action]||!registration.actions[action])throw Error('That action is unavailable in the current assignment state.');return registration.actions[action]();}
     const button=v.root.querySelector(v.buttons[action]||'__missing__');
     if(!read().controls[action]||!button)throw Error('That action is unavailable in the current assignment state.');
@@ -126,6 +136,10 @@
         try{await editor.apply(m.values);stoppedNotice='';await report();return {received:true};}finally{commandBusy=false;}
       })().then(reply,e=>reply({received:false,error:trim(e.message)}));return true;
     }
+    if(m.action==='quizSubmission'){
+      command(m.action,m.quizSubmission).then(()=>{reply({received:true});report();},e=>reply({received:false,error:trim(e.message)}));
+      return true;
+    }
     command(m.action).then(()=>report(),e=>{stoppedNotice=trim(e.message);report();});reply({received:true});return;
   };chrome.runtime.onMessage.addListener(messageListener);bound=true;}
   function listenLeases(){
@@ -137,7 +151,7 @@
     };
     chrome.runtime.onConnect.addListener(connectListener);
   }
-  globalThis.StudyMonitor={showPreview(text){if(!retired){previewNotice=trim(text,12000);report();}},register(value){registration=value;report();},setCourse(value,onStop){course=value;courseStop=value&&typeof onStop==='function'?onStop:null;report();},setEditor(value){if(!retired)editor=value;},setRecovery(fn){if(!retired)recover=fn;},setReplacement(fn){if(!retired)replaceStart=fn;},notice(text){if(!retired){stoppedNotice=trim(text);report();}},clearNotice(){if(!retired)stoppedNotice='';},report};
+  globalThis.StudyMonitor={showPreview(text){if(!retired){previewNotice=trim(text,12000);report();}},register(value){registration=value;report();},setCourse(value,onStop,onContinue){course=value;courseStop=value&&typeof onStop==='function'?onStop:null;courseContinue=value&&typeof onContinue==='function'?onContinue:null;report();},setEditor(value){if(!retired)editor=value;},setRecovery(fn){if(!retired)recover=fn;},setQuizSubmission(value){if(!retired)quizSubmission=value;},setReplacement(fn){if(!retired)replaceStart=fn;},notice(text){if(!retired){stoppedNotice=trim(text);report();}},clearNotice(){if(!retired)stoppedNotice='';},report};
   (async()=>{
     try{
       if(!contextAlive()){retire();return;}

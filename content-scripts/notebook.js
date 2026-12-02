@@ -27,6 +27,13 @@
     clone.querySelectorAll('.citation-marker').forEach(e=>e.replaceWith(document.createTextNode(' ['+(e.querySelector('[aria-label]')?.getAttribute('aria-label')||clean(e.textContent))+'] ')));
     return clean(clone.textContent);
   }
+  async function ownDraft(request,prompt){
+    request.prompt=prompt;const value=prompt.replace(/\r\n/g,'\n').trim();
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+    const result=await chrome.runtime.sendMessage({type:'assistantDraft',id:request.id,digest});
+    if(!result?.received)throw Error('The chatbot request is no longer current.');
+    if(active!==request)throw Error('Request cancelled.');
+  }
   async function fail(request,error){if(active!==request)return;clear();await chrome.runtime.sendMessage({type:'notebookError',id:request.id,error}).catch(()=>{});}
   async function send(message){
     if(active||busy())throw Error('NotebookLM is busy. Wait for its answer to finish.');
@@ -38,11 +45,13 @@
     const max=Number(editor.getAttribute('maxlength'));if(Number.isFinite(max)&&max>0&&message.prompt.length>max)throw Error('This request exceeds NotebookLM’s '+max+' character limit. Reduce the batch or answer the oversized question manually.');
     const request={id:message.id,prompt:clean(message.prompt),path:location.pathname,sources:sourceFingerprint(),baseline:new Set(messages()),started:Date.now(),last:'',stableAt:0,timer:null};active=request;
     try{
+      await ownDraft(request,message.prompt);
       editor.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,message.prompt);editor.dispatchEvent(new Event('input',{bubbles:true}));
       await new Promise(resolve=>setTimeout(resolve,350));
       if(active!==request)throw Error('Cancelled.');
       const button=[...document.querySelectorAll('query-box button[aria-label="Submit"],query-box button[aria-label="Send"]')].find(visible);
-      if(!button){if(editor.value===message.prompt){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,'');editor.dispatchEvent(new Event('input',{bubbles:true}));}throw Error('NotebookLM could not send this request. The generated draft was cleared if unchanged; retry with a smaller batch.');}
+      if(!button){if(editor.value===message.prompt){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,'');editor.dispatchEvent(new Event('input',{bubbles:true}));}throw Object.assign(Error('NotebookLM send control did not become ready.'),{retryable:true});}
+      if(editor.value!==message.prompt)throw Error('The notebook draft changed. Existing text was preserved.');
       button.click();
       const requestSeen=()=>[...document.querySelectorAll('.from-user-message-inner-content')].some(n=>StudySecurity.notebookRequestSeen(textOf(n),request.id))||messages().some(n=>!request.baseline.has(n)&&StudySecurity.notebookRequestSeen(textOf(n),request.id));
       const accepted=()=>busy()||requestSeen();
@@ -95,6 +104,6 @@
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message.type==='notebookReady'){const editor=input();const sources=sourceCount();const reason=!/\/notebook\/[^/]+/.test(location.pathname)?'Open a readings notebook':!editor?'Notebook chat is loading':active||busy()?'Generating source answer':!sources?'Select notebook sources':editor.value.trim()?'Unsent draft':'Ready';reply({buildId:globalThis.StudyBuild?.id,ready:reason==='Ready',reason,sources});return;}
     if(message.type==='cancelQuestion'){if(active?.id===message.id)clear();reply({received:true});return;}
-    if(message.type==='receiveSourceQuestion'){send(message).then(reply,error=>reply({received:false,error:error.message}));return true;}
+    if(message.type==='receiveSourceQuestion'){send(message).then(reply,error=>reply({received:false,error:error.message,retryable:error.retryable===true}));return true;}
   });
 })();

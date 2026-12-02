@@ -1,12 +1,13 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const origin='https://demo.instructure.com',quiz=origin+'/courses/11/quizzes/31',list=origin+'/courses/11/assignments',title='A History of City Parks',book='https://notebook.google.com/notebook/reading';
+const origin='https://canvas.csuchico.edu',quiz=origin+'/courses/52150/quizzes/278114',list=origin+'/courses/52150/assignments',title='Puerto Rico Remade',book='https://notebook.google.com/notebook/reading';
 const canvas=fs.readFileSync('content-scripts/canvas.js','utf8');
-async function fixture({suffix='?module_item_id=123#instructions',slash=false,hold=false,missingDue=false,wrongDocument=false,wrapper=false,importFailure=false,pausedSource=false,retrySaved=false,submitted=false,availabilityDate=false}={}){
+async function fixture({suffix='?module_item_id=123#instructions',slash=false,hold=false,missingDue=false,wrongDocument=false,wrapper=false,importFailure=false,pausedSource=false,retrySaved=false,submitted=false,availabilityDate=false,autoSubmit=false,standalone=false}={}){
  const state={canvasMcGrawCourse:{tab:1,origin,phase:'opening',index:0,listUrl:list,updated:Date.now(),includeCanvasQuizzes:true,assignmentTypes:{homework:false,quiz:true},skipPastDue:true,items:[{title,url:wrapper?list+'/99':quiz,kind:'quiz',dueAt:null}],issues:[],coursePolicies:{[list]:{types:{homework:false,quiz:true},metadata:missingDue?[]:[{title,url:quiz,assignmentUrl:list+'/99',type:'quiz',dueAt:Date.now()+86400000}]}}}};
  if(pausedSource){
   state.canvasMcGrawCourse.phase='attention';
   state.canvasMcGrawCourse.issues.push({title,url:quiz,reason:'No reading matches this Canvas quiz title.'});
  }
+ if(standalone)state.canvasMcGrawCourse.phase='done';
  const local={readingNotebooks:{}},navigated=[],closed=[],sourceUrl='https://example.org/assigned-reading';
  const area=data=>({get:async()=>structuredClone(data),set:async value=>Object.assign(data,structuredClone(value))});
  const ctx={URL,Date,config:async()=>({}),sourcePlatform:async()=> 'canvas',chrome:{runtime:{id:'ext',getURL:path=>'chrome-extension://ext/'+path},storage:{session:area(state),local:area(local)},tabs:{query:async()=>[],update:async(id,options)=>navigated.push({id,...options}),get:async()=>({url:book}),remove:async id=>closed.push(id),sendMessage:async()=>({current:false})}}};vm.createContext(ctx);
@@ -21,7 +22,7 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
   const next=await ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},owner);
   assert.equal(next.open,quiz,'retry bypasses the ordinary saved-issue skip');
  }
- const href=quiz+(slash?'/':'')+suffix,nodes=[],events=[],calls=[];let clicks=0,reloads=0,tick,release;
+ const href=quiz+(slash?'/':'')+suffix,nodes=[],events=[],calls=[];let clicks=0,reloads=0,tick,release,handoff;
  const element=tag=>{const e={tag,children:[],style:{},attrs:{},hidden:false,disabled:false,textContent:'',append(...children){this.children.push(...children);},setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k]||null;},getClientRects(){return [{}];}};nodes.push(e);return e;};
  const launch=element('a');launch.textContent='Take the Quiz';launch.click=()=>{events.push('click');clicks++;};
  const location={href,pathname:new URL(href).pathname,protocol:'https:',reload:()=>reloads++};
@@ -29,12 +30,12 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
   if(selector==='#take_quiz_link')return submitted?null:launch;
   if(selector==='#quiz_title')return {textContent:title};
   if(selector==='#quiz_title,h1.quiz-title,h1')return {textContent:'An unrelated earlier h1'};
-  if(selector==='#quiz_description,.quiz-description,[aria-label="Quiz Instructions"],.user_content')return {textContent:'Answer based on A History of City Parks.'};
+  if(selector==='#quiz_description,.quiz-description,[aria-label="Quiz Instructions"],.user_content')return {textContent:'Answer based on Puerto Rico Remade.'};
   if(selector==='#content,#quiz_show')return {innerText:submitted?'Your quiz has been submitted':'Instructions. Take the Quiz.'};
   if(availabilityDate&&selector.startsWith('#quiz_show time'))return {getAttribute:name=>name==='datetime'?new Date(Date.now()-86400000).toISOString():null};
   return null;
  }};
- const front={URL,Date,document:doc,location,window:{},StudyConfig:ctx.StudyConfig,StudyCanvasQuiz:ctx.StudyCanvasQuiz,settings:{pacingMode:'human',humanSpeed:'typical'},ready:Promise.resolve(),generation:0,readingConnection:null,readingJob:null,readingGeneration:null,preparingReadings:false,running:false,ui:null,sessionStorage:{setItem(){},removeItem(){}},clean:s=>String(s||'').trim(),usable:node=>!!node,setTimeout(){},setInterval:fn=>tick=fn,MutationObserver:class{observe(){}},delay:async()=>{},chrome:{storage:{local:{get:async()=>({canvasReadings:{entries:[{}]}})},onChanged:{addListener(){}}},runtime:{sendMessage:async msg=>{
+ const front={URL,Date,document:doc,location,window:{},StudyConfig:ctx.StudyConfig,StudyCanvasQuiz:ctx.StudyCanvasQuiz,settings:{pacingMode:'human',humanSpeed:'typical',autoSubmitQuiz:autoSubmit},ready:Promise.resolve(),generation:0,readingConnection:null,readingJob:null,readingGeneration:null,preparingReadings:false,running:false,ui:null,sessionStorage:{setItem(key,value){assert.equal(key,'studyCanvasQuizLaunch');handoff=JSON.parse(value);},removeItem(){handoff=null;}},clean:s=>String(s||'').trim(),usable:node=>!!node,setTimeout(){},setInterval:fn=>tick=fn,MutationObserver:class{observe(){}},delay:async()=>{},chrome:{storage:{local:{get:async()=>({canvasReadings:{entries:[{}]}})},onChanged:{addListener(){}}},runtime:{sendMessage:async msg=>{
   calls.push(msg.type);
   const sender={id:'ext',tab:{id:1,windowId:1},frameId:0,documentId:'overview',url:location.href};
   if(msg.type==='canvasQuizSubmitted')return {received:true};
@@ -48,10 +49,32 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
  vm.runInContext(canvas.slice(canvas.indexOf("  const launchKey='studyCanvasQuizLaunch'"),canvas.indexOf('  function mount(){')),front);front.mountOverview();
  vm.runInContext(fs.readFileSync('content-scripts/canvas-quiz-lifecycle.js','utf8'),front);
  const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate);};await settle();
- return {state,events,calls,ctx,front,settle,local,navigated,closed,sourceUrl,button:label=>nodes.find(n=>n.textContent===label),status:()=>nodes.find(n=>n.attrs.role==='status').textContent,clicks:()=>clicks,reloads:()=>reloads,tick:async()=>{await tick();await settle();},release:async()=>{hold=false;release?.();await settle();}};
+ return {state,events,calls,ctx,front,settle,handoff:()=>handoff,submitChoice:nodes.find(n=>n.tag==='input'),local,navigated,closed,sourceUrl,button:label=>nodes.find(n=>n.textContent===label),status:()=>nodes.find(n=>n.attrs.role==='status').textContent,clicks:()=>clicks,reloads:()=>reloads,tick:async()=>{await tick();await settle();},release:async()=>{hold=false;release?.();await settle();}};
 }
 (async()=>{
  const f=await fixture();assert.deepEqual(f.events,['prepare','ready','click']);assert.equal(f.state.canvasMcGrawCourse.phase,'quiz-launching');assert.equal(f.clicks(),1);await f.tick();await f.tick();assert.equal(f.clicks(),1,'watcher polling cannot replay the start');
+ assert.equal(f.handoff().autoSubmit,false,'Course Auto uses the saved off default');
+ const courseAuto=await fixture({autoSubmit:true});
+ assert.equal(courseAuto.handoff().autoSubmit,true,'Course Auto passes the saved on choice to the quiz player');
+ const single=await fixture({standalone:true});
+ assert.equal(single.submitChoice.checked,false);
+ single.submitChoice.checked=true;single.submitChoice.onchange();
+ await single.button('Minimize').onclick();
+ await single.button('Expand').onclick();
+ assert.equal(single.submitChoice.checked,true,'the launch choice survives collapsing the card');
+ await single.button('Start Quiz Auto').onclick();
+ assert.equal(single.handoff().autoSubmit,true,'standalone launch passes the per-quiz choice');
+ assert.equal(single.front.settings.autoSubmitQuiz,false,'the per-quiz choice does not change the saved default');
+ const override=await fixture({standalone:true,autoSubmit:true});
+ assert.equal(override.submitChoice.checked,true);
+ override.submitChoice.checked=false;override.submitChoice.onchange();
+ await override.button('Start Quiz Auto').onclick();
+ assert.equal(override.handoff().autoSubmit,false,'a saved on default can be turned off for one quiz');
+ const reviewSender={id:'ext',tab:{id:1,windowId:1},frameId:0,documentId:'player',url:quiz+'/take'};
+ f.state.canvasMcGrawCourse.phase='quiz-running';
+ assert.equal((await f.ctx.canvasMcGrawCourse({type:'canvasCourseQuizReview'},{...reviewSender,tab:{id:2}})).received,false);
+ assert.equal((await f.ctx.canvasMcGrawCourse({type:'canvasCourseQuizReview'},reviewSender)).received,true);
+ assert.equal(f.state.canvasMcGrawCourse.phase,'quiz-review');assert.equal(f.navigated.length,0,'manual review leaves the quiz open');
  const redirected=await fixture({wrapper:true});assert.deepEqual(redirected.events,['prepare','ready','click']);assert.equal(redirected.state.canvasMcGrawCourse.items[0].quizUrl,quiz,'a pre-existing assignment URL is reconciled from its verified inventory alias');
  const trailing=await fixture({slash:true});assert.deepEqual(trailing.events,['prepare','ready','click'],'query, hash and trailing slash still hand off');
  const waiting=await fixture({hold:true});assert.deepEqual(waiting.events,['prepare']);assert.equal(waiting.clicks(),0,'native quiz timer cannot start while NotebookLM is loading');await waiting.release();assert.equal(waiting.clicks(),1);
@@ -59,9 +82,9 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
  const bad=await fixture({missingDue:true});assert.equal(bad.clicks(),0);assert.match(bad.status(),/Course Auto paused:.*due date/);await bad.tick();assert.equal(bad.button('Retry Course Auto').hidden,false);await bad.button('Retry Course Auto').onclick();assert.equal(bad.reloads(),1);assert.equal(bad.state.canvasMcGrawCourse.phase,'opening');
  const available=await fixture({availabilityDate:true});
  assert.equal(available.clicks(),1,'an earlier availability timestamp cannot replace the verified future due date');
- const disabled=await fixture({hold:true});disabled.ctx.chrome.storage.local={get:async()=>({canvasCoursePolicies:{[origin]:{[origin+'/courses/11']:{enabled:false,types:{quiz:true,homework:false}}}}})};await disabled.release();assert.equal(disabled.clicks(),0);assert.match(disabled.status(),/disabled in the Canvas inventory/);
- const refreshed=await fixture({missingDue:true});refreshed.ctx.chrome.storage.local={get:async()=>({canvasCatalogs:{[origin]:{courses:[{url:origin+'/courses/11',items:[{title,url:quiz,type:'quiz',dueAt:Date.now()+86400000}]}]}}})};await refreshed.button('Retry Course Auto').onclick();await refreshed.tick();assert.equal(refreshed.clicks(),1,'a refreshed inventory repairs an older queue with missing date metadata');
- const mismatched=await fixture({wrapper:true,missingDue:true});mismatched.ctx.chrome.storage.local={get:async()=>({canvasCatalogs:{[origin]:{courses:[{url:origin+'/courses/11',items:[{title,url:origin+'/courses/11/quizzes/999',assignmentUrl:list+'/99',type:'quiz',dueAt:Date.now()+86400000}]}]}}})};await mismatched.tick();assert.equal(mismatched.clicks(),0);assert.equal(mismatched.state.canvasMcGrawCourse.items[0].quizUrl,undefined,'a different inventory quiz cannot authorize this redirected page');
+ const disabled=await fixture({hold:true});disabled.ctx.chrome.storage.local={get:async()=>({canvasCoursePolicies:{[origin]:{[origin+'/courses/52150']:{enabled:false,types:{quiz:true,homework:false}}}}})};await disabled.release();assert.equal(disabled.clicks(),0);assert.match(disabled.status(),/disabled in the Canvas inventory/);
+ const refreshed=await fixture({missingDue:true});refreshed.ctx.chrome.storage.local={get:async()=>({canvasCatalogs:{[origin]:{courses:[{url:origin+'/courses/52150',items:[{title,url:quiz,type:'quiz',dueAt:Date.now()+86400000}]}]}}})};await refreshed.button('Retry Course Auto').onclick();await refreshed.tick();assert.equal(refreshed.clicks(),1,'a refreshed inventory repairs an older queue with missing date metadata');
+ const mismatched=await fixture({wrapper:true,missingDue:true});mismatched.ctx.chrome.storage.local={get:async()=>({canvasCatalogs:{[origin]:{courses:[{url:origin+'/courses/52150',items:[{title,url:origin+'/courses/52150/quizzes/999',assignmentUrl:list+'/99',type:'quiz',dueAt:Date.now()+86400000}]}]}}})};await mismatched.tick();assert.equal(mismatched.clicks(),0);assert.equal(mismatched.state.canvasMcGrawCourse.items[0].quizUrl,undefined,'a different inventory quiz cannot authorize this redirected page');
  const patched=await fixture({retrySaved:true,hold:true});
  assert(patched.local.canvasCourseIssueBank[origin][quiz],'starting a retry preserves its saved issue');
  assert.deepEqual(patched.events,['prepare']);
@@ -81,28 +104,28 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
  retry.state.canvasMcGrawCourse.phase='attention';
  await retry.button('Try source again').onclick();assert.equal(retry.reloads(),1);assert.equal(retry.state.canvasMcGrawCourse.phase,'opening');assert.equal(retry.state.readingsJob.phase,'cancelled');assert.deepEqual(retry.closed,[10,10]);assert.equal(retry.local.canvasCourseIssueBank[origin][quiz],undefined,'an explicit retry clears the saved skip');
  assert.equal(retry.local.readingNotebooks.reading,undefined);assert.equal(retry.local.readingNotebooks['reading|failed|job'].url,book,'fresh retry preserves the failed notebook for review');
- const skipped=await fixture({hold:true});skipped.state.canvasMcGrawCourse.items.push({title:'Next reading',url:origin+'/courses/11/quizzes/3',kind:'quiz'});
+ const skipped=await fixture({hold:true});skipped.state.canvasMcGrawCourse.items.push({title:'Next reading',url:origin+'/courses/52150/quizzes/3',kind:'quiz'});
  await skipped.button('Move on & save issue').onclick();await skipped.release();assert.equal(skipped.clicks(),0);assert.equal(skipped.state.canvasMcGrawCourse.phase,'returning');
  const saved=skipped.local.canvasCourseIssueBank[origin][quiz];assert.equal(saved.readingUrl,skipped.sourceUrl);assert.equal(saved.notebookUrl,book);assert.match(saved.reason,/Skipped source/);assert.equal(skipped.navigated.at(-1).url,list);
- const owner={id:'ext',tab:{id:1,windowId:1},url:list,frameId:0};const next=await skipped.ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},owner);assert.equal(next.open,origin+'/courses/11/quizzes/3');
+ const owner={id:'ext',tab:{id:1,windowId:1},url:list,frameId:0};const next=await skipped.ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},owner);assert.equal(next.open,origin+'/courses/52150/quizzes/3');
  const legacyPause=await fixture({pausedSource:true});
  assert.equal(legacyPause.state.canvasMcGrawCourse.phase,'returning','a previous source-error pause is migrated automatically');
  assert.match(legacyPause.local.canvasCourseIssueBank[origin][quiz].reason,/No reading matches/);
  assert.equal(legacyPause.clicks(),0);
  assert(!legacyPause.calls.includes('canvasPrepareReadings'),'migration banks the existing issue without repeating import');
  const automatic=await fixture({importFailure:true});
- automatic.state.canvasMcGrawCourse.items.push({title:'Next reading',url:origin+'/courses/11/quizzes/3',kind:'quiz'});
+ automatic.state.canvasMcGrawCourse.items.push({title:'Next reading',url:origin+'/courses/52150/quizzes/3',kind:'quiz'});
  const autoOwner={id:'ext',tab:{id:1,windowId:1},url:list,frameId:0};
  const autoNext=await automatic.ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},autoOwner);
- assert.equal(autoNext.open,origin+'/courses/11/quizzes/3','automatic issue banking leaves the next quiz eligible');
+ assert.equal(autoNext.open,origin+'/courses/52150/quizzes/3','automatic issue banking leaves the next quiz eligible');
  automatic.state.canvasMcGrawCourse.phase='done';
  vm.runInContext(fs.readFileSync('background/canvas-mcgraw-course.js','utf8'),automatic.ctx);
- await automatic.ctx.canvasMcGrawCourse({type:'canvasCourseStart',assignmentTypes:{homework:false,quiz:true},items:[{title,url:quiz,kind:'quiz'},{title:'Next reading',url:origin+'/courses/11/quizzes/3',kind:'quiz'}]},autoOwner);
+ await automatic.ctx.canvasMcGrawCourse({type:'canvasCourseStart',assignmentTypes:{homework:false,quiz:true},items:[{title,url:quiz,kind:'quiz'},{title:'Next reading',url:origin+'/courses/52150/quizzes/3',kind:'quiz'}]},autoOwner);
  const blocked=await automatic.ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},autoOwner);
  assert.equal(blocked.open,undefined,'a later run does not reopen the saved failed quiz');
  assert.equal(blocked.run.phase,'returning');
  const laterNext=await automatic.ctx.canvasMcGrawCourse({type:'canvasCourseListReady'},autoOwner);
- assert.equal(laterNext.open,origin+'/courses/11/quizzes/3');
+ assert.equal(laterNext.open,origin+'/courses/52150/quizzes/3');
  await automatic.tick();
  assert.equal(automatic.calls.filter(type=>type==='canvasPrepareReadings').length,1,'later polling cannot start a second import for the skipped quiz');
  assert.equal(stopped.local.canvasCourseIssueBank,undefined,'Stop never banks a preparation problem');
@@ -113,8 +136,8 @@ async function fixture({suffix='?module_item_id=123#instructions',slash=false,ho
  const issues=automatic.local.canvasCourseIssueBank[origin],C=automatic.ctx.StudyCanvasMcGrawCourse;
  const banked=issues[quiz];
  assert.equal(C.savedIssue({url:quiz+'/?module=1#instructions'},issues,list),banked);
- assert.equal(C.savedIssue({url:origin+'/courses/999/quizzes/31'},issues,list),null,'same quiz number in another course cannot match');
- assert.equal(C.savedIssue({url:origin+'/courses/11/quizzes/999',title},issues,list),null,'a shared title cannot suppress another quiz');
+ assert.equal(C.savedIssue({url:origin+'/courses/999/quizzes/278114'},issues,list),null,'same quiz number in another course cannot match');
+ assert.equal(C.savedIssue({url:origin+'/courses/52150/quizzes/999',title},issues,list),null,'a shared title cannot suppress another quiz');
  const linked={...banked,assignmentUrl:list+'/99'};
  assert.equal(C.savedIssue({url:list+'/99'}, {[quiz]:linked},list),linked,'an assignment alias matches its saved native quiz issue');
  const legacy={...banked};delete legacy.assignmentUrl;

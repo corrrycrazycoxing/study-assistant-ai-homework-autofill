@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
-  const excludedTitle=/\b(?:exam|quiz|test)\b/i;
+  const excludedTitle=/\b(?:exam|quiz|test|conceptclips?|video|audio|podcast)\b/i;
   const categoryKeys=['apply','study','learn','other'];
   function roots(doc=document){
     const found=[],seen=new WeakSet(),pending=[doc];
@@ -37,9 +37,12 @@
       const title=clean(button.innerText||button.textContent),sectionText=clean(row?.closest('.topic-level-3')?.innerText||row?.closest('.topic-level-3')?.textContent||''),section=/^(Apply It|Study It|Learn It)\b/i.exec(sectionText)?.[1]||'Other',category=section.toLowerCase().startsWith('apply')?'apply':section.toLowerCase().startsWith('study')?'study':section.toLowerCase().startsWith('learn')?'learn':'other';
       const visible=button.getClientRects().length>0&&!button.disabled&&!button.closest('[hidden],[aria-hidden="true"]');
       const gradeable=/COUNTS\s+TOWARDS\s+GRADE/i.test(gradeText),practice=/^PRACTICE$/i.test(gradeText);
-      const unscored=/(?:--|—)\s*\/\s*\d+(?:\.\d+)?\s*points?\b/i.test(clean(row?.textContent));
+      // textContent joins sibling labels ("--/50pointsThis set..."). Read
+      // the score field itself so surrounding descriptions cannot hide it.
+      const scores=[...(row?.querySelectorAll?.('.node-info__inner')||[])].filter(info=>/^points?$/i.test(clean(info.querySelector('.node-info__text')?.textContent)));
+      const unscored=scores.length?scores.some(info=>/^(?:--|—)\s*\/\s*\d+(?:\.\d+)?$/.test(clean(info.querySelector('.node-info__number')?.textContent))):/(?:--|—)\s*\/\s*\d+(?:\.\d+)?\s*points?\b/i.test(clean(row?.textContent));
       const requiresStartVerification=/^(?:due soon(?: and (?:not started|in progress))?|in progress)$/i.test(status)&&unscored||/^due soon and in progress$/i.test(status);
-      return {button,id,title,status,gradeable,practice,category,visible,unscored,requiresStartVerification,assessment:!!row?.classList?.contains('activity-activityType-2'),excluded:excludedTitle.test(title)||/\b(?:reading|media)\b/i.test(`${sectionText} ${gradeText}`)};
+      return {button,id,title,status,gradeable,practice,category,visible,unscored,requiresStartVerification,...(globalThis.StudyCourseDates?.rowDue(row)||{}),assessment:!!row?.classList?.contains('activity-activityType-2'),excluded:excludedTitle.test(title)||/\b(?:reading|media)\b/i.test(`${sectionText} ${gradeText}`)};
     });
   }
   function eligible(item,selected=['apply'],options={}){

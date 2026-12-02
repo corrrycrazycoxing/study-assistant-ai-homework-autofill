@@ -206,6 +206,13 @@
       catch(error){panel.querySelector('#study-cleanup-status').textContent='Cleanup needs review: '+error.message;}
       return;
     }
+    const testId=new URL(location.href).searchParams.get('studyCleanupTest');
+    if(testId&&!autoAttempted&&requested&&cardFor(notebook(requested))){
+      autoAttempted=true;
+      try{await deleteTracked(async step=>{const result=await chrome.runtime.sendMessage({type:'readingsCleanupTest',id:testId,step});if(!result?.received)throw Error(result?.error||'Disposable cleanup stopped.');return result;});panel.querySelector('#study-cleanup-status').textContent='PASS: Disposable test notebook deleted after the five-question run.';}
+      catch(error){panel.querySelector('#study-cleanup-status').textContent='Cleanup stopped: '+error.message;}
+      return;
+    }
     // Auto opens only this exact tracked notebook's native confirmation; the
     // final irreversible Delete still requires the user's own action.
     if(!autoAttempted&&prefs.afterUse&&requested&&new URL(location.href).searchParams.get('studyCleanupAuto')==='1'){

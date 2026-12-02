@@ -24,6 +24,7 @@ async function askUnified(question) {
 }
 function updateUnifiedStopped(){
   legacyEpoch++;legacyPacer.cancel();
+  resultWatchKey='';resultWatchSince=0;resultRecoveryStatus='';
   unifiedRequestId=null;
   chrome.runtime.sendMessage({type:'mcgrawCancel'}).catch(()=>{});
   globalThis.StudyMonitor?.report();
@@ -39,6 +40,7 @@ let pauseBeforeSubmit = false;
 let waitingForDuplicateCompletion = false;
 let currentResponse = null;
 let matchingPauseIntervalId = null;
+let resultTransitionActive=null,resultWatchKey='',resultWatchSince=0,resultRecoveryStatus='';
 const LOG_PREFIX = "[Auto-McGraw][mhe]";
 
 chrome.storage.sync.get(["doubleCreditMode", "randomConfidence", "pauseBeforeSubmit"], function (data) {
@@ -404,7 +406,8 @@ function getQuestionSignature(container) {
 
   const questionType = detectQuestionType(container);
   if (questionType === "sortable") {
-    const choices = getOrderingItems(container).map(item => item.id + ':' + getMatchingChoiceText(item)).sort();
+    // Scoring removes drag IDs. Keep response text stable and exclude the answer key.
+    const choices = Array.from(container.querySelectorAll('.sortable-component .responses-container .choice-item:not(.-correct-answer)')).map(getMatchingChoiceText).sort();
     return `sortable::${normalizeChoiceText(container.querySelector('.prompt')?.textContent || '')}::${JSON.stringify(choices)}`;
   }
   if (questionType === "matching") {
@@ -442,6 +445,8 @@ function waitForMcGrawNextQuestion(questionSignature, epoch) {
         resolve(false);
         return;
       }
+
+      if(smartbookCompletionProof()){resolve('complete');return;}
 
       // Let the existing page-flow handlers take over these states after we
       // leave this waiter, rather than starting a second async handler here.
@@ -481,7 +486,7 @@ function waitForMcGrawNextQuestion(questionSignature, epoch) {
       }
 
       if (!answerable) leftAnsweredQuestion = true;
-      if (nextButton && attempt % retryEvery === retryEvery - 1) {
+      if (nextButton && !nextButton.disabled && !nextButton.hidden && attempt % retryEvery === retryEvery - 1) {
         nextButton.click();
       }
 
@@ -498,6 +503,74 @@ function waitForMcGrawNextQuestion(questionSignature, epoch) {
 
     poll();
   });
+}
+
+function smartbookCompletionProof(){
+  const visible=el=>el?.isConnected&&el.getClientRects().length>0&&!el.closest('[hidden],[aria-hidden="true"]');
+  const heading=[...document.querySelectorAll('main h1,[role="main"] h1')].find(el=>visible(el)&&/\byou(?:'|’)?ve completed this assignment\.?$/i.test(el.textContent.trim()));
+  const back=[...document.querySelectorAll('button')].filter(el=>visible(el)&&!el.disabled&&/^back to assignments$/i.test(el.textContent.trim()));
+  return !!heading&&back.length===1&&!document.querySelector('.probe-container');
+}
+async function finishSmartbookAssignment(epoch){
+  if(!isAutomating||epoch!==legacyEpoch||!smartbookCompletionProof())return false;
+  const result=await chrome.runtime.sendMessage({type:'canvasCourseSmartbookFinished',confirmed:true}).catch(()=>null);
+  if(!isAutomating||epoch!==legacyEpoch)return false;
+  isAutomating=false;updateUnifiedStopped();
+  globalThis.StudyMonitor?.notice(result?.verified?'SmartBook completion confirmed. Continuing Course Auto…':'SmartBook assignment completed and confirmed.');
+  return true;
+}
+function readMcGrawGradedResult(){
+  const container=document.querySelector('.probe-container');
+  if(!container||container.querySelector('.forced-learning'))return null;
+  const visible=el=>el?.isConnected&&el.getClientRects().length>0&&!el.closest('[hidden],[aria-hidden="true"]');
+  const marker=container.querySelector('.probe-header .awd-probe-correctness.correct,.probe-header .awd-probe-correctness.incorrect');
+  if(!visible(marker))return null;
+  const buttons=[...document.querySelectorAll('button.next-button')].filter(button=>visible(button)&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&/^(?:next question|complete assignment)$/i.test(button.textContent.trim()));
+  if(buttons.length!==1)return null;
+  const signature=getQuestionSignature(container);if(!signature)return null;
+  const complete=/^complete assignment$/i.test(buttons[0].textContent.trim());
+  if(complete){
+    const progress=document.querySelector('[role="complementary"][aria-label="Assignment Progress"]');
+    const match=visible(progress)&&progress.textContent.replace(/\s+/g,' ').trim().match(/\b(\d+)\s+of\s+(\d+)\s+Concepts completed\b/i);
+    if(!match||Number(match[1])<1||Number(match[1])!==Number(match[2]))return null;
+  }
+  return {container,next:buttons[0],signature,complete};
+}
+async function advanceMcGrawGradedResult(signature,epoch){
+  if(resultTransitionActive?.epoch===legacyEpoch||!isAutomating||epoch!==legacyEpoch||pauseBeforeSubmit||doubleCreditMode||waitingForDuplicateCompletion)return false;
+  const result=readMcGrawGradedResult();if(!result||result.signature!==signature)return false;
+  const transition={epoch};resultTransitionActive=transition;let advanced=false;
+  try{
+    checkForCorrectAnswer(result.container);
+    if(!isAutomating||epoch!==legacyEpoch||document.querySelector('.probe-container')!==result.container)return false;
+    if(result.complete){resultRecoveryStatus='Completing the finished SmartBook assignment…';globalThis.StudyMonitor?.report();}
+    result.next.click();
+    advanced=await waitForMcGrawNextQuestion(signature,epoch);
+    if(advanced==='complete'){await finishSmartbookAssignment(epoch);return true;}
+    return advanced;
+  }finally{
+    if(resultTransitionActive===transition)resultTransitionActive=null;
+    if(advanced===true&&isAutomating&&epoch===legacyEpoch){
+      resultWatchKey='';resultWatchSince=0;resultRecoveryStatus='';
+      checkForNextStep().catch(handleProcessResponseError);
+    }
+  }
+}
+async function recoverStalledMcGrawResult(){
+  if(!isAutomating||pauseBeforeSubmit||doubleCreditMode||waitingForDuplicateCompletion||unifiedRequestId||resultTransitionActive?.epoch===legacyEpoch){resultWatchKey='';resultWatchSince=0;return;}
+  if(smartbookCompletionProof()){await finishSmartbookAssignment(legacyEpoch);return;}
+  const result=readMcGrawGradedResult();if(!result){resultWatchKey='';resultWatchSince=0;resultRecoveryStatus='';return;}
+  const key=legacyEpoch+'::'+result.signature;
+  if(key!==resultWatchKey){resultWatchKey=key;resultWatchSince=Date.now();return;}
+  if(Date.now()-resultWatchSince<6000)return;
+  resultRecoveryStatus='Recovering a completed SmartBook result · opening the next question…';
+  globalThis.StudyMonitor?.report();
+  try{await advanceMcGrawGradedResult(result.signature,legacyEpoch);}
+  catch(error){
+    if(!isAutomating)return;
+    handleProcessResponseError(error);
+    globalThis.StudyMonitor?.notice('SmartBook recovery could not verify the next question after bounded Next attempts. Auto stopped; your saved result remains.');
+  }
 }
 
 function pauseForManualMatchingAndResume(questionSignature) {
@@ -566,7 +639,7 @@ function handleForcedLearning() {
 }
 
 async function checkForNextStep() {
-  if (!isAutomating) return;
+  if (!isAutomating||resultTransitionActive?.epoch===legacyEpoch||unifiedRequestId) return;
 
   if (handleTopicOverview()) {
     return;
@@ -576,11 +649,24 @@ async function checkForNextStep() {
     return;
   }
 
+  if(smartbookCompletionProof()){await finishSmartbookAssignment(legacyEpoch);return;}
+  const graded=readMcGrawGradedResult();
+  if(graded&&!pauseBeforeSubmit&&!doubleCreditMode&&!waitingForDuplicateCompletion){await advanceMcGrawGradedResult(graded.signature,legacyEpoch);return;}
   const container = document.querySelector(".probe-container");
   if (container && !container.querySelector(".forced-learning")) {
+    const signature=getQuestionSignature(container),type=detectQuestionType(container);
+    const special=[...container.querySelectorAll('input[type="range"],[role="slider"],[draggable="true"],.awd-probe-type-matching,.matching-component')].find(e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"],.video-player,.video-js,.audio-player,[aria-label="Video Player"]'));
+    try{
+      const inspection=await chrome.runtime.sendMessage({type:'canvasCourseRechargeStep',key:StudySecurity.hash(signature),unsupported:special?(type||'slider / drag control'):!type?'unrecognized question controls':''});
+      if(!isAutomating||getQuestionSignature(document.querySelector('.probe-container'))!==signature)return;
+      if(inspection?.tester&&!inspection.proceed){isAutomating=false;updateUnifiedStopped();globalThis.StudyMonitor?.notice(inspection.found?'Tester tagged this SmartBook question for inspection.':'Question type tester stopped.');return;}
+    }catch(error){isAutomating=false;updateUnifiedStopped();globalThis.StudyMonitor?.notice(error.message);return;}
     const qData = parseQuestion();
     if (qData) {
       askUnified(qData);
+    } else {
+      const result=await chrome.runtime.sendMessage({type:'canvasCourseRechargeStep',key:StudySecurity.hash(signature),unsupported:'Question fields could not be read by the answer workflow.'}).catch(()=>null);
+      if(result?.tester){isAutomating=false;updateUnifiedStopped();globalThis.StudyMonitor?.notice('Tester tagged unreadable SmartBook fields for inspection.');}
     }
   }
 }
@@ -990,7 +1076,10 @@ async function applyOrderingAnswer(container, rawAnswer, isCurrent) {
       // Some SmartBook renderers retain the card in its original DOM slot
       // while arrows move the keyboard drop target. Verify after Space drops,
       // rather than treating an unchanged intermediate DOM as a rejected move.
-      const from = read().indexOf(id), up = from > target;
+      const highlighted = container.querySelector('.sortable-component .responses-container .choice-item.droppableContainer--keyboard-target');
+      const highlightedIndex = highlighted ? read().indexOf(highlighted.id) : -1;
+      const from = highlightedIndex >= 0 ? highlightedIndex : read().indexOf(id);
+      const up = from > target;
       for (let move = 0; move < Math.abs(from - target); move++) {
         if (!await key(id, up ? 'ArrowUp' : 'ArrowDown', up ? 'ArrowUp' : 'ArrowDown', up ? 38 : 40)) return false;
       }
@@ -1627,14 +1716,8 @@ async function processChatGPTResponse(responseText) {
 
             waitForElement(".next-button", 10000)
               .then((nextButton) => {
-                if(!current())return;nextButton.click();
-                waitForMcGrawNextQuestion(signature, mine)
-                  .then((advanced) => {
-                    if (advanced && isAutomating && mine === legacyEpoch) {
-                      checkForNextStep();
-                    }
-                  })
-                  .catch(handleProcessResponseError);
+                if(!current())return;
+                advanceMcGrawGradedResult(signature,mine).catch(handleProcessResponseError);
               })
               .catch((error) => {
                 console.error("Automation error:", error);
@@ -1660,7 +1743,7 @@ function addAssistantButton() {
     legacyPacer.attach(document.body);
     const start=()=>{if(isAutomating)return;isAutomating=true;globalThis.StudyMonitor?.clearNotice(); clearMatchingPauseWatcher();checkForNextStep();};
     const stop=()=>{isAutomating=false;waitingForDuplicateCompletion=false;clearMatchingPauseWatcher();chrome.runtime.sendMessage({type:"resetTabTracking"}).catch(()=>{});updateUnifiedStopped(); globalThis.StudyMonitor?.notice('Auto stopped.');};
-    globalThis.StudyMonitor?.register({platform:'mcgraw',read:()=>({status:isAutomating?'Waiting for the chatbot or the next question…':'Ready. Choose Start Auto or Ask AI.',controls:{start:!isAutomating,ask:!isAutomating,stop:isAutomating}}),actions:{start,ask:start,stop}});
+    globalThis.StudyMonitor?.register({platform:'mcgraw',read:()=>({status:isAutomating?(resultRecoveryStatus||'Waiting for the chatbot or the next question…'):'Ready. Choose Start Auto or Ask AI.',controls:{start:!isAutomating,ask:!isAutomating,stop:isAutomating}}),actions:{start,ask:start,stop}});
 }
 
 function parseQuestion() {
@@ -1733,6 +1816,7 @@ function waitForElement(selector, timeout = 5000) {
 
 setupMessageListener();
 addAssistantButton();
+setInterval(()=>{recoverStalledMcGrawResult().catch(handleProcessResponseError);},1000);
 
 if (isAutomating) {
   setTimeout(() => {

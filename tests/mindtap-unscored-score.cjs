@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync('shared/mindtap-course.js','utf8'),ctx);
+let number='--/50';
+const score={querySelector:selector=>({textContent:selector==='.node-info__number'?number:'points'})};
+const row={textContent:'Chapter 17 HomeworkIn progressDue Dec 1, 2026 @ 11:59 PM PSTCOUNTS TOWARDS GRADE--/50pointsThis set of problems covers the relationship between the price level and money.',querySelectorAll:selector=>selector==='.node-info__inner'?[score]:[],querySelector:()=>null,classList:{contains:name=>name==='activity-activityType-2'},closest:()=>({textContent:'Apply It Chapter 17 Homework'})};
+const button={id:'activity-heading-2940186023',textContent:'Chapter 17 Homework',getClientRects:()=>[{}],closest:selector=>selector.startsWith('.')?row:null};
+const doc={querySelectorAll:selector=>selector.includes('activity-heading-')?[button]:[],getElementById:id=>id.startsWith('activity-status-')?{textContent:'In progress'}:id.startsWith('activity-gradable-')?{textContent:'COUNTS TOWARDS GRADE'}:null};
+let item=ctx.StudyMindTapCourse.scan(doc)[0];
+assert(item.unscored,'the live adjacent score/description labels must not hide --/50');assert(item.requiresStartVerification);assert(ctx.StudyMindTapCourse.eligible(item),'the unscored In progress row may be inspected with the default grade-counting filter');
+number='0/50';item=ctx.StudyMindTapCourse.scan(doc)[0];assert(!item.unscored,'an explicit numeric score overrides a stale placeholder elsewhere in the row');assert(!ctx.StudyMindTapCourse.eligible(item),'zero scored points do not prove untouched work');
+number='25/50';item=ctx.StudyMindTapCourse.scan(doc)[0];assert(!ctx.StudyMindTapCourse.eligible(item));
+console.log('PASS live Chapter 17 structured score fields, joined labels, unscored inspection, and explicit numeric score exclusion');

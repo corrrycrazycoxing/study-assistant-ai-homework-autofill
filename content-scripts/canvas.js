@@ -210,6 +210,7 @@ StudyConfig.boot('canvas', (chrome) => {
     if(!loadSource&&readingConnection?.title===quizTitle)return;
     if(preparingReadings)throw Error('Already preparing this quiz’s readings.');
     const revision=generation;readingGeneration=revision;preparingReadings=true;readingConnection=null;
+    const freshNotebook=location.protocol==='chrome-extension:'&&document.documentElement.dataset.studyFreshNotebook==='true';
     for(const key of ['start','ask','fill'])ui.getElementById(key).disabled=true;ui.getElementById('stop').disabled=false;
     try{
       const {canvasReadings:catalog}=await chrome.storage.local.get('canvasReadings');
@@ -218,10 +219,10 @@ StudyConfig.boot('canvas', (chrome) => {
         say('Checking your saved reading list…');await StudyReadings.refreshCatalog(chrome,{current:()=>generation===revision});
       }
       say('Matching the quiz to its assigned reading…');
-      const result=await chrome.runtime.sendMessage({type:'canvasPrepareReadings',title:quizTitle,description,loadSource});
+      const result=await chrome.runtime.sendMessage({type:'canvasPrepareReadings',title:quizTitle,description,freshNotebook,loadSource});
       if(generation!==revision){if(result?.id)await chrome.runtime.sendMessage({type:'readingsCancel',id:result.id});throw Error('Stopped.');}
       if(!result?.received)throw Error(result?.error||'Reading preparation could not start.');
-      if(result.skipped){readingConnection={title:quizTitle,url:''};return;}
+      if(result.skipped){if(freshNotebook)throw Error('Enable NotebookLM and the reading finder for the fresh notebook test.');readingConnection={title:quizTitle,url:''};return;}
       readingJob=result.id;const deadline=Date.now()+245000;
       while(Date.now()<deadline){
         if(generation!==revision)throw Error('Stopped.');
@@ -238,6 +239,7 @@ StudyConfig.boot('canvas', (chrome) => {
       if(generation!==revision)throw error;
       if(readingJob)await chrome.runtime.sendMessage({type:'readingsCancel',id:readingJob}).catch(()=>{});
       readingJob=null;readingConnection={title:quizTitle,url:'',warning:error.message};
+      if(freshNotebook)throw Error('Fresh notebook setup failed: '+error.message+' No questions were sent.');
       if(loadSource)throw error;
       // Preparation is a convenience. The normal NotebookLM selection and
       // source-readiness checks still decide whether an answer can be requested.
@@ -291,13 +293,13 @@ StudyConfig.boot('canvas', (chrome) => {
       StudyCanvasBatch.normalizeExplanation(data,pending.fields);
       StudySecurity.validateEnvelope(data,{requestId:pending.id,snapshot:pending.securitySnapshot,fields:pending.fields});
       responseMs=Math.max(1000,Date.now()-pending.requestedAt);
-      suggestion=data.studyTiming||data.suggestedReviewSeconds;manualImageReview=data.manualReviewRequired===true;answer=data.answer;answerRevision++;answerFilled=false;const fields=validate();
+      suggestion=data.studyTiming||data.suggestedReviewSeconds;manualImageReview=data.manualReviewRequired===true;answer=data.answer;answerRevision++;answerFilled=false;const fields=validate();answer=Object.fromEntries(fields.map(f=>[f.key,f.options?(f.kind==='checkbox'?f.value:f.value[0]):f.value]));
       StudyConfig.showPreview(ui.getElementById('preview'),{answer,fieldLabels:Object.fromEntries(fields.map((f,i)=>[f.key,StudyConfig.answerLabel(f,i)])),explanation:settings.showExplanation?String(data.explanation||''):'',sourceAnswer:message.grounded||''});
       ui.getElementById('ask').disabled=running;ui.getElementById('fill').disabled=running||guided||settings.pacingMode==='review';ui.getElementById('cancel').disabled=true;say(guided?'Guided answer ready. Enter it yourself, then open the next question and choose Guide me again.':message.grounded?'NotebookLM answer formatted and ready.':'Answer ready.');reply({received:true});
 
       if(responseWaiter){const waiter=responseWaiter;responseWaiter=null;waiter.resolve();}
       // Answers stay in the review preview until the user clicks Fill answers.
-    }catch(e){answer=null;reply({received:false});if(responseWaiter){responseWaiter.reject(e);responseWaiter=null;}else stop(e.message);}
+    }catch(e){answer=null;StudyConfig.clearPreview(ui.getElementById('preview'));reply({received:false});if(responseWaiter){responseWaiter.reject(e);responseWaiter=null;}else stop(e.message);}
   });
   function nextControl(){
     const classic=[...document.querySelectorAll('#submit_quiz_form button.next-question')].filter(visible);
@@ -308,10 +310,23 @@ StudyConfig.boot('canvas', (chrome) => {
   // A completed visible batch is not proof that every question in the quiz
   // has an answer. Use Canvas's whole-attempt sidebar and re-read each visible
   // native field immediately before its final Submit Quiz click.
-  let submitAttempted=false;
-  function submissionState(){
+  let submitAttempted=false,quizSubmitEnabled=false;
+  function nativeQuizBase(){
     const base=globalThis.StudyCanvasQuiz?.base(location.href);
-    if(window!==window.top||!base||location.pathname!==new URL(base).pathname+'/take')throw Error('Automatic submission requires the native Canvas quiz-taking page. Review and submit this player manually.');
+    return window===window.top&&base&&location.pathname===new URL(base).pathname+'/take'?base:null;
+  }
+  function quizSubmissionOption(){
+    return running&&runId&&!submitAttempted&&nativeQuizBase()&&document.querySelectorAll('#submit_quiz_form').length===1
+      ?{runId,enabled:quizSubmitEnabled}:null;
+  }
+  function setQuizSubmission({runId:target,enabled}){
+    const option=quizSubmissionOption();
+    if(!option||target!==option.runId||typeof enabled!=='boolean')throw Error('This quiz run can no longer change its submission option.');
+    quizSubmitEnabled=enabled;
+  }
+  function submissionState(){
+    const base=nativeQuizBase();
+    if(!base)throw Error('Automatic submission requires the native Canvas quiz-taking page. Review and submit this player manually.');
     const forms=[...document.querySelectorAll('#submit_quiz_form')];
     const buttons=[...document.querySelectorAll('#submit_quiz_button')].filter(visible);
     if(forms.length!==1||buttons.length!==1)throw Error('Canvas Submit Quiz could not be identified uniquely. Review the quiz before submitting.');
@@ -336,19 +351,24 @@ StudyConfig.boot('canvas', (chrome) => {
   }
   async function submitCompleted(mine){
     const current=()=>running&&mine===generation;
+    if(!current()||!quizSubmitEnabled)return;
     if(submitAttempted)throw Error('Submission was already attempted on this page. Check Canvas’s submission status before trying again.');
     checkTime();const state=submissionState();
     say('All quiz questions answered. Submitting the quiz…');
     await pacer.scroll(state.button,current);
-    if(!current())return;
+    if(!current()||!quizSubmitEnabled)return;
     // Persist intent before navigation so the results watcher can distinguish
     // this attempt from a history table showing an older submission.
-    const receipt=await chrome.runtime.sendMessage({type:'canvasQuizSubmitIntent'});
-    if(!current())return;
-    if(!receipt?.received)throw Error(receipt?.error||'Could not prepare quiz submission. Auto has not submitted.');
-    checkTime();const fresh=submissionState();
-    if(fresh.form!==state.form||fresh.button!==state.button||fresh.proof!==state.proof)throw Error('The quiz changed before submission. Auto has not submitted.');
-    submitAttempted=true;
+    const receipt=await chrome.runtime.sendMessage({type:'canvasQuizSubmitIntent',automatic:true});
+    try{
+      if(!current()||!quizSubmitEnabled)return;
+      if(!receipt?.received)throw Error(receipt?.error||'Could not prepare quiz submission. Auto has not submitted.');
+      checkTime();const fresh=submissionState();
+      if(fresh.form!==state.form||fresh.button!==state.button||fresh.proof!==state.proof)throw Error('The quiz changed before submission. Auto has not submitted.');
+      submitAttempted=true;
+    }finally{
+      if(!submitAttempted&&receipt?.id)await chrome.runtime.sendMessage({type:'canvasQuizSubmitCancel',id:receipt.id});
+    }
     state.button.click();
     say('Submit Quiz clicked. Waiting for Canvas to confirm submission…');
     // Normal Canvas submission navigates to its results document. Its lifecycle
@@ -358,18 +378,21 @@ StudyConfig.boot('canvas', (chrome) => {
       if(globalThis.StudyCanvasQuiz.submitted(document,location.href,true)){
         const result=await chrome.runtime.sendMessage({type:'canvasQuizSubmitted',confirmed:true,requiresIntent:true});
         if(!current())return;
-        if(result?.received){await stop('Canvas confirmed quiz submission.');return;}
+        if(result?.received){await stop('Canvas confirmed quiz submission.');return true;}
       }
       await delay(250);
     }
     if(current())await stop('Submission was attempted, but Canvas has not confirmed it. Check Canvas’s submission status. Auto will not click Submit Quiz again on this page.');
+    return true;
   }
   async function waitFor(read,mine,timeout=20000){const start=Date.now();while(running&&mine===generation){const value=await read();if(value)return value;if(Date.now()-start>timeout)throw Error('Canvas did not load the next question. Auto stopped.');await delay(200);}throw Error('Stopped.');}
-  async function start(resumed=null){
+  async function start(resumed=null,{autoSubmit,course=false}={}){
     if(running||starting)return;
     if(pending&&!answer){say('Cancel the pending request before starting Auto.');return;}
     await ready;
+    if(running||starting)return;
     if(settings.pacingMode==='review'&&!resumed){guided=true;try{await request(choose());}catch(error){await stop(error.message);}return;}
+    quizSubmitEnabled=autoSubmit??(!resumed&&settings.autoSubmitQuiz===true);
     guided=false;
     starting=true;const mine=++generation;
     try{
@@ -379,6 +402,7 @@ StudyConfig.boot('canvas', (chrome) => {
       if(!state?.running)throw Error(state?.error||'Could not start Auto.');
       running=true;starting=false;runId=state.runId;count=state.count||0;done=new Set(state.done||[]);
       ui.getElementById('start').disabled=true;ui.getElementById('stop').disabled=false;ui.getElementById('ask').disabled=true;
+      globalThis.StudyMonitor?.report?.();
       while(running&&mine===generation){
         const snap=choose();
         if(snap){
@@ -399,8 +423,16 @@ StudyConfig.boot('canvas', (chrome) => {
         }
         const next=nextControl();
         if(!next){
-          if(location.protocol==='chrome-extension:')await stop('Finished the practice page. Review the entered answers.');
-          else await submitCompleted(mine);
+          if(location.protocol==='chrome-extension:'){
+            const usedNotebook=readingConnection?.url;
+            await stop('Finished the practice page. Review the entered answers.');
+            if(usedNotebook&&document.documentElement.dataset.studyDeleteDisposable==='true')await chrome.runtime.sendMessage({type:'canvasCleanupAfterUse',url:usedNotebook,deleteDisposable:true});
+          }else{
+            if(quizSubmitEnabled&&await submitCompleted(mine))return;
+            if(!running||mine!==generation)return;
+            await stop('Finished visible supported questions. Review the quiz and click Submit Quiz in Canvas.');
+            if(course)await chrome.runtime.sendMessage({type:'canvasCourseQuizReview'});
+          }
           return;
         }
         if(!usable(next))throw Error('Next question is disabled. Review the current question manually.');
@@ -428,11 +460,24 @@ StudyConfig.boot('canvas', (chrome) => {
     const speed=document.createElement('p');speed.id='study-canvas-quiz-speed';speed.setAttribute('aria-live','polite');speed.textContent='Speed: loading settings…';speed.style.cssText='margin:10px 0 0;color:#c7d2fe;font-size:13px;font-weight:600';
     const renderSpeed=()=>{const mode=settings.pacingMode||'normal',profile={faster:'Faster',typical:'Typical',deliberate:'Deliberate'};speed.textContent='Speed: '+(StudyConfig.pacingNames[mode]||StudyConfig.pacingNames.normal)+(mode==='human'?' · '+(profile[settings.humanSpeed]||profile.typical):mode==='review'?' · manual entry':'');};
     ready.then(renderSpeed).catch(()=>{speed.textContent='Speed unavailable · check Settings before starting';});
-    chrome.storage.onChanged.addListener((changes,area)=>{if(area==='sync'&&(changes.pacingMode||changes.humanSpeed))renderSpeed();});
     const status=document.createElement('p');status.textContent='Prepare the reading and start Quiz Auto.';
     status.setAttribute('role','status');
     const loadButton=document.createElement('button');loadButton.textContent='Load source';loadButton.type='button';loadButton.style.cssText='padding:10px;background:#303b55;color:white;border:1px solid #6477c0;border-radius:8px;cursor:pointer;margin-right:8px';
     const startButton=document.createElement('button');startButton.textContent='Start Quiz Auto';startButton.style.cssText='padding:10px;background:#5264ff;color:white;border:0;border-radius:8px;cursor:pointer';
+    startButton.disabled=true;
+    const submitLabel=document.createElement('label');
+    submitLabel.style.cssText='display:flex;align-items:center;gap:8px;margin:0 0 12px;cursor:pointer';
+    const submitChoice=document.createElement('input');submitChoice.type='checkbox';submitChoice.disabled=true;submitChoice.style.accentColor='#949fff';
+    submitLabel.append(submitChoice,'Auto-submit this quiz when complete');
+    let submitChoiceEdited=false;
+    const refreshSubmitChoice=()=>{if(!submitChoiceEdited)submitChoice.checked=settings.autoSubmitQuiz===true;};
+    submitChoice.onchange=()=>{submitChoiceEdited=true;};
+    ready.then(()=>{refreshSubmitChoice();if(!working){submitChoice.disabled=false;startButton.disabled=false;}}).catch(()=>{});
+    chrome.storage.onChanged.addListener((changes,area)=>{
+      if(area!=='sync')return;
+      if(changes.pacingMode||changes.humanSpeed)renderSpeed();
+      if(changes.autoSubmitQuiz)refreshSubmitChoice();
+    });
     const stopButton=document.createElement('button');stopButton.textContent='Stop';stopButton.disabled=true;stopButton.style.cssText='margin-left:8px;padding:10px;background:#693c4d;color:white;border:1px solid #947080;border-radius:8px;cursor:pointer';
     const settingsButton=document.createElement('button');settingsButton.type='button';settingsButton.textContent='Open reading settings';settingsButton.style.cssText=loadButton.style.cssText;
     settingsButton.onclick=async()=>{const result=await chrome.runtime.sendMessage({type:'readingsOpenSettings'}).catch(error=>({error:error.message}));if(!result?.received)status.textContent=result?.error||'Could not open reading settings.';};
@@ -443,14 +488,17 @@ StudyConfig.boot('canvas', (chrome) => {
     const retrySource=document.createElement('button');retrySource.type='button';retrySource.textContent='Try source again';retrySource.style.cssText=loadButton.style.cssText;
     const skipSource=document.createElement('button');skipSource.type='button';skipSource.textContent='Move on & save issue';skipSource.style.cssText=loadButton.style.cssText;skipSource.hidden=true;
     sourceActions.append(sourceHint,retrySource,skipSource);
-    body.append(status,loadButton,startButton,stopButton,settingsButton,retryCourse,sourceActions);box.append(header,speed,body);document.body.append(box);
+    body.append(status,submitLabel,loadButton,startButton,stopButton,settingsButton,retryCourse,sourceActions);box.append(header,speed,body);document.body.append(box);
     let cancelled=false,working=false,courseContext=false,recovering=false;
     stopButton.onclick=()=>{cancelled=true;generation++;if(readingJob)chrome.runtime.sendMessage({type:'readingsCancel',id:readingJob}).catch(()=>{});readingJob=null;status.textContent='Stopped.';stopButton.disabled=true;chrome.runtime.sendMessage({type:'canvasCourseQuizIssue',stopped:true,error:'Reading preparation stopped by user.'}).catch(()=>{});};
     async function prepareOverview(launchQuiz,{course=false}={}){
-      if(working)return;working=true;cancelled=false;courseContext=courseContext||course;sourceActions.hidden=false;skipSource.hidden=!courseContext;loadButton.disabled=true;startButton.disabled=true;stopButton.disabled=false;
+      if(working)return;working=true;cancelled=false;courseContext=courseContext||course;sourceActions.hidden=false;skipSource.hidden=!courseContext;loadButton.disabled=true;startButton.disabled=true;submitChoice.disabled=true;stopButton.disabled=false;
       // prepareReadings reports progress through the same status element.
       const oldUi=ui,revision=generation;let launched=false;ui={getElementById:id=>id==='status'?status:id==='stop'?stopButton:startButton};
       try{
+        await ready;
+        if(cancelled||revision!==generation)return;
+        const autoSubmit=course?settings.autoSubmitQuiz===true:submitChoice.checked;
         await ready;if(cancelled||revision!==generation)return;const title=globalThis.StudyCanvasQuiz?.title(document)||clean(document.querySelector('#quiz_title,h1.quiz-title,h1')?.textContent||document.title.split(' : ')[0]);
         const description=clean(document.querySelector('#quiz_description,.quiz-description,[aria-label="Quiz Instructions"],.user_content')?.textContent||'').slice(0,12000);
         status.textContent=launchQuiz?'Preparing the reading before starting the quiz…':'Loading the reading source…';await prepareReadings(title,description,{loadSource:course||!launchQuiz});
@@ -459,11 +507,11 @@ StudyConfig.boot('canvas', (chrome) => {
         if(!launchQuiz){sourceActions.hidden=true;status.textContent='Source ready'+(readingConnection?.sourceTitle?' · '+readingConnection.sourceTitle:'')+'. The quiz has not started.';return;}
         if(!usable(launch)||location.pathname.replace(/\/$/,'')!==quizBase())throw Error('The quiz start control is no longer available.');
         if(course){const permit=await chrome.runtime.sendMessage({type:'canvasCourseQuizReady',url:readingConnection?.url});if(!permit?.launch)throw Error(permit?.error||'Course Auto no longer authorizes this quiz start.');if(cancelled||revision!==generation)return;}
-        sessionStorage.setItem(launchKey,JSON.stringify({base:quizBase(),created:Date.now(),limitSeconds:globalThis.StudyCanvasQuiz?.timeLimit?.(document),title,course,sourceTitle:readingConnection?.sourceTitle||'',url:readingConnection?.url||''}));
+        sessionStorage.setItem(launchKey,JSON.stringify({base:quizBase(),created:Date.now(),limitSeconds:globalThis.StudyCanvasQuiz?.timeLimit?.(document),title,course,autoSubmit,sourceTitle:readingConnection?.sourceTitle||'',url:readingConnection?.url||''}));
         sourceActions.hidden=true;status.textContent='Opening the quiz…';launch.click();launched=true;
-        setTimeout(()=>{if(location.pathname.replace(/\/$/,'')===quizBase()){sessionStorage.removeItem(launchKey);status.textContent='Canvas did not open the quiz. Check its start dialog and try again.';if(course)chrome.runtime.sendMessage({type:'canvasCourseQuizIssue',error:status.textContent}).catch(()=>{});working=false;loadButton.disabled=false;startButton.disabled=false;stopButton.disabled=true;}},15000);
+        setTimeout(()=>{if(location.pathname.replace(/\/$/,'')===quizBase()){sessionStorage.removeItem(launchKey);status.textContent='Canvas did not open the quiz. Check its start dialog and try again.';if(course)chrome.runtime.sendMessage({type:'canvasCourseQuizIssue',error:status.textContent}).catch(()=>{});working=false;loadButton.disabled=false;startButton.disabled=false;submitChoice.disabled=false;stopButton.disabled=true;}},15000);
       }catch(error){sessionStorage.removeItem(launchKey);if(!cancelled)status.textContent=error.message;if(course&&!cancelled&&revision===generation)await chrome.runtime.sendMessage({type:'canvasCourseQuizIssue',error:error.message}).catch(()=>{});startButton.disabled=false;stopButton.disabled=true;}
-      finally{ui=oldUi;working=launched;loadButton.disabled=launched;startButton.disabled=launched;stopButton.disabled=true;}
+      finally{ui=oldUi;working=launched;loadButton.disabled=launched;startButton.disabled=launched;submitChoice.disabled=launched;stopButton.disabled=true;}
     }
     async function recoverSource(skip){
       if(recovering)return;recovering=true;retrySource.disabled=true;skipSource.disabled=true;cancelled=true;generation++;readingConnection=null;
@@ -501,7 +549,7 @@ StudyConfig.boot('canvas', (chrome) => {
     if(panel?.isConnected||!questionRoots().length)return;
     panel=document.createElement('div');panel.id='canvas-assistant-panel';panel.style.cssText='position:fixed;right:16px;bottom:70px;z-index:2147483647;max-width:calc(100vw - 32px)';
     ui=panel.attachShadow({mode:'open'});
-    ui.innerHTML='<style>:host{font:13px/1.5 system-ui;color:#eee}*{box-sizing:border-box}details{width:330px;max-width:calc(100vw - 32px);background:#141414;border:1px solid #414141;border-radius:14px;box-shadow:0 8px 30px #0004;padding:14px}summary{cursor:pointer;font-size:15px;font-weight:650}.badge{color:#a3aaff;font-size:11px;margin:8px 0}button{font:inherit;margin:8px 5px 0 0;padding:8px 12px;border:0;border-radius:8px;background:#5264ff;color:white;cursor:pointer}button.secondary{background:#303030}button:disabled{opacity:.45}pre{white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;font:13px/1.5 system-ui}#status{color:#ccc}small{color:#aaa}</style><details><summary>✦ Canvas Assistant</summary><div class="badge">STUDY ASSISTANT · CANVAS '+(globalThis.StudyBuild?.version||'development')+'</div><button id="start">Start Auto</button><button id="stop" class="secondary" disabled>Stop</button><button id="resume" hidden>Resume Auto</button><br><button id="ask">Ask AI</button><button id="fill" disabled>Fill answers</button><button id="cancel" class="secondary" disabled>Cancel</button><pre id="status">Ready. Start Auto answers visible supported text questions together. Turn Pause After Fill off in settings to continue automatically. Existing answers are preserved. Auto submits a completed native Canvas quiz after checking every question. Unanswered or unsupported questions stop for review.</pre><pre id="preview"></pre><small>Classic adapter; New Quizzes experimental. Check Canvas’s save status.</small></details>';
+    ui.innerHTML='<style>:host{font:13px/1.5 system-ui;color:#eee}*{box-sizing:border-box}details{width:330px;max-width:calc(100vw - 32px);background:#141414;border:1px solid #414141;border-radius:14px;box-shadow:0 8px 30px #0004;padding:14px}summary{cursor:pointer;font-size:15px;font-weight:650}.badge{color:#a3aaff;font-size:11px;margin:8px 0}button{font:inherit;margin:8px 5px 0 0;padding:8px 12px;border:0;border-radius:8px;background:#5264ff;color:white;cursor:pointer}button.secondary{background:#303030}button:disabled{opacity:.45}pre{white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;font:13px/1.5 system-ui}#status{color:#ccc}small{color:#aaa}</style><details><summary>✦ Canvas Assistant</summary><div class="badge">STUDY ASSISTANT · CANVAS '+(globalThis.StudyBuild?.version||'development')+'</div><button id="start">Start Auto</button><button id="stop" class="secondary" disabled>Stop</button><button id="resume" hidden>Resume Auto</button><br><button id="ask">Ask AI</button><button id="fill" disabled>Fill answers</button><button id="cancel" class="secondary" disabled>Cancel</button><pre id="status">Ready. Start Auto answers visible supported text questions together. Turn Pause After Fill off in settings to continue automatically. Existing answers are preserved. When auto-submit is enabled for a run, Auto checks every question before submitting a completed Canvas Classic quiz. Unanswered or unsupported questions stop for review.</pre><pre id="preview"></pre><small>Classic adapter; New Quizzes experimental. Check Canvas’s save status.</small></details>';
     ui.getElementById('start').onclick=()=>start();ui.getElementById('stop').onclick=()=>stop();ui.getElementById('cancel').onclick=()=>stop();
     ui.getElementById('resume').onclick=()=>{ui.getElementById('resume').hidden=true;const waiter=pauseWaiter;pauseWaiter=null;waiter?.resolve();};
     ui.getElementById('ask').onclick=async()=>{try{await ready;await request(choose());}catch(e){await stop(e.message);}};
@@ -512,9 +560,25 @@ StudyConfig.boot('canvas', (chrome) => {
     if(handoff&&handoff.base===quizBase()&&location.pathname!==handoff.base&&Date.now()-handoff.created<120000){
       const playerTitle=clean(document.querySelector('#quiz_title,h1.quiz-title,.quiz-header h1,h1')?.textContent||document.title.split(' : ')[0]);
       quizClock?.seed(handoff.limitSeconds,handoff.created);
-      readingConnection={title:playerTitle,sourceTitle:handoff.sourceTitle,url:handoff.url};if(handoff.course){chrome.runtime.sendMessage({type:'canvasCourseQuizPlayer',title:playerTitle}).then(permit=>{if(permit?.start)start();else say(permit?.error||'Course quiz handoff expired. Review before starting Auto.');}).catch(error=>say(error.message));}else start();
+      readingConnection={title:playerTitle,sourceTitle:handoff.sourceTitle,url:handoff.url};
+      const options={autoSubmit:handoff.autoSubmit===true,course:handoff.course===true};
+      if(options.course){chrome.runtime.sendMessage({type:'canvasCourseQuizPlayer',title:playerTitle}).then(permit=>{if(permit?.start)start(null,options);else say(permit?.error||'Course quiz handoff expired. Review before starting Auto.');}).catch(error=>say(error.message));}else start(null,options);
     }else chrome.runtime.sendMessage({type:'canvasRunState'}).then(async state=>{if(state?.running){await chrome.runtime.sendMessage({type:'canvasRunStop',runId:state.runId});say('Reloaded. Review any entered answer; use Resume saved run in the extension panel.');globalThis.StudyMonitor?.notice('Reloaded. Review any entered answer; use Resume saved run.');}}).catch(()=>{});
   }
   globalThis.StudyMonitor?.setRecovery(async()=>{if(running||starting||pending||filling)throw Error('Stop the current work before recovering.');const recoveryToken=generation;const state=await chrome.runtime.sendMessage({type:'canvasRunStart',resumeCheckpoint:true});if(!state?.running)throw Error(state?.error||'No saved progress.');if(recoveryToken!==generation){await chrome.runtime.sendMessage({type:'canvasRunStop',runId:state.runId});throw Error('Recovery cancelled.');}start(state);});
+  globalThis.StudyMonitor?.setQuizSubmission?.({read:quizSubmissionOption,change:setQuizSubmission});
   new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});ready.then(mount);
+  // Only the bundled, explicitly armed test can request fresh preparation.
+  // Setup creates/imports the notebook before the user starts answer Auto.
+  if(location.protocol==='chrome-extension:'&&location.pathname==='/docs/canvas-readings-live.html'){
+    globalThis.StudyCanvasMock={async startPrepared(){if(!readingConnection?.url)throw Error('Prepare the disposable source notebook first.');return start();},async prepareFresh(){
+      if(running||starting||pending||preparingReadings||filling)throw Error('Stop the current run before creating the disposable notebook.');
+      await ready;mount();if(!ui)throw Error('The mock Canvas controls are not ready.');
+      document.documentElement.dataset.studyFreshNotebook='true';readingConnection=null;
+      const title=clean(document.querySelector('#quiz_title')?.textContent||'');
+      await prepareReadings(title);
+      if(!readingConnection?.url)throw Error('A new source notebook was not prepared.');
+      return {url:readingConnection.url};
+    }};
+  }
 });

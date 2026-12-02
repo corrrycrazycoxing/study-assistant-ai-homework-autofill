@@ -33,11 +33,23 @@
       return {kind:'journal',rows,explanation,sources};
     }
     if(answer&&typeof answer==='object'&&!Array.isArray(answer)){
-      const items=Object.entries(answer).filter(([k])=>!['requestId','explanation','sourceAnswer','suggestedReviewSeconds','manualReviewRequired','graphFallback'].includes(k)).slice(0,100).map(([k,v],i)=>({label:globalThis.StudyConfig?.answerLabel?StudyConfig.answerLabel({displayLabel:typeof data.fieldLabels?.[k]==='string'?plain(data.fieldLabels[k]):'',label:/^f\d+$/.test(k)?'':plain(k)},i):label(k,i),...(isGraphSeries(v)?{graphSeries:graphPoints(v),values:[]}:{values:(Array.isArray(v)?v:[v]).map(value=>describe(value)).filter(Boolean)})}));
+      const items=Object.entries(answer).filter(([k])=>!['requestId','explanation','sourceAnswer','suggestedReviewSeconds','manualReviewRequired','graphFallback'].includes(k)).slice(0,100).map(([k,v],i)=>({label:globalThis.StudyConfig?.answerLabel?StudyConfig.answerLabel({displayLabel:typeof data.fieldLabels?.[k]==='string'?plain(data.fieldLabels[k]):'',label:/^f\d+$/.test(k)?'':plain(k)},i):plain(data.fieldLabels?.[k])||label(k,i),...(isGraphSeries(v)?{graphSeries:graphPoints(v),values:[]}:{values:(Array.isArray(v)?v:[v]).map(value=>describe(value)).filter(Boolean)})}));
       const graphFallback=data.graphFallback&&typeof data.graphFallback==='object'?{message:plain(data.graphFallback.message)}:null;
       return {kind:'answers',items,explanation,sources,graphFallback};
     }
     return {kind:'answers',items:[{label:'Answer',values:(Array.isArray(answer)?answer:[answer]).map(value=>describe(value)).filter(Boolean)}],explanation,sources};
   }
-  globalThis.StudyPreview={parse};
+  function readable(raw){
+    const data=parse(raw),parts=[];
+    if(data.kind==='answers'){
+      if(data.graphFallback)parts.push(data.graphFallback.message||'Review graph placement.');
+      for(const item of data.items)parts.push(item.label+'\n'+(item.graphSeries?item.graphSeries.map(series=>series.label+': '+series.points.map(p=>'('+p.x+', '+p.y+series.unitSuffix+')').join('; ')).join('\n'):item.values.join('\n')));
+    }else if(data.kind==='journal')parts.push('Journal entry\n'+data.rows.map(row=>row.account+' · Debit '+(row.debit||'—')+' · Credit '+(row.credit||'—')).join('\n'));
+    else if(data.kind==='table')parts.push(data.columns.join(' · ')+'\n'+data.rows.map(row=>row.join(' · ')).join('\n'));
+    else parts.push(data.text);
+    if(data.explanation)parts.push('Explanation\n'+data.explanation);
+    if(data.sources)parts.push('Reading sources\n'+data.sources);
+    return parts.filter(Boolean).join('\n\n');
+  }
+  globalThis.StudyPreview={parse,readable};
 })();

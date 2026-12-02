@@ -3,6 +3,31 @@
   'use strict';
   const clean=value=>String(value??'').replace(/\s+/g,' ').trim();
   const number=value=>{const n=Number(String(value).replace(/,/g,''));return Number.isFinite(n)?n:null;};
+  // Some reference diagrams have no numeric axes (for example a bowed PPF).
+  // Their authored accessible image description is usable for word choices,
+  // but cannot authorize plotting, interpolation or numeric answers.
+  function readDescription(graphic,{allowQualitative=false}={}){
+    try{
+      if(!allowQualitative||!StudyMedia.drawn(graphic))return null;
+      const container=graphic.closest('.q4-graph-container[role="img"]');
+      if(!container||container.closest('.q4-explanation,.q4-task-scoring')||!StudyMedia.drawn(container))return null;
+      if([...container.querySelectorAll('button,input,select,textarea,[role="button"],[role="slider"],[draggable="true"],[contenteditable="true"]')].some(StudyMedia.drawn))return null;
+      const doc=graphic.ownerDocument,parts=[];
+      for(const name of ['aria-labelledby','aria-describedby']){
+        const ids=clean(container.getAttribute(name)).split(/\s+/).filter(Boolean);
+        if(ids.length>8)return null;
+        for(const id of ids){
+          const node=doc.getElementById(id);
+          if(!node||!container.contains(node)||node.closest('.q4-explanation,.q4-task-scoring'))return null;
+          parts.push(clean(node.textContent));
+        }
+      }
+      if(container.getAttribute('aria-label'))parts.push(clean(container.getAttribute('aria-label')));
+      const description=[...new Set(parts.filter(Boolean))].join(' ');
+      if(description.length<80||description.length>6000||description.split(/\s+/).length<15||!/\b(?:graph|chart|diagram|curve|frontier)\b/i.test(description)||!/\b(?:inside|outside|above|below|between|bowed|curved|upward|downward|slope|intersect|increases?|decreases?|rises?|falls?)\b/i.test(description))return null;
+      return {source:'MindTap authored accessible reference graph description',mode:'described-reference',description,note:'Qualitative reference only. Use the stated shape, axis labels and named point relationships. Do not infer numeric values or coordinates. This graph is not an answer control.'};
+    }catch{return null;}
+  }
   // Read only rendered chart geometry, never player answer keys or scripts.
   // Limit the no-picture path to labelled straight lines on linear axes.
   function readReference(svg,{allowQualitative=false,includeGeometry=false,curveLabels=null}={}){
@@ -137,21 +162,116 @@
     if(series.some(s=>Math.abs(s.ends[1].x-s.ends[0].x)<1||Math.abs(s.ends[1].y-s.ends[0].y)<1))return null;
     return {mode:'curve-shifts',svg,series,scenarios,prompt,referenceData,populated:false};
   }
+  const shiftInstruction=/\b(?:adjust the graph to show|(?:now\s+)?show the change in (?:the )?market)\b/i;
   function shiftAnswerTarget(root,graphics,prompt=''){
     // Bind the answer graph to its own rendered instruction. An earlier
     // calculator's ungraded disclosure cannot exempt this separate task.
-    const instruction=/\badjust the graph to show\b/i;
+    const instruction=shiftInstruction;
     if(!instruction.test(prompt))return null;
     const elements=[...root.querySelectorAll('p,div,.q4-prompt')].filter(StudyMedia.drawn);
-    const labels=elements.filter(node=>instruction.test(clean(node.textContent))&&![...node.children].some(child=>instruction.test(clean(child.textContent))));
-    if(labels.length!==1)return null;
-    const svg=graphics.find(node=>Boolean(labels[0].compareDocumentPosition(node)&4));
-    if(svg?.tagName?.toLowerCase()!=='svg'||svg.closest('.q4-idmtable-exhibit'))return null;
-    return inspectShiftAnswer(svg,prompt);
+    const candidates=elements.filter(node=>instruction.test(clean(node.textContent)));
+    // Emphasized instructions can wrap the whole sentence in <em>. Select
+    // the smallest eligible instruction container, not an unqueried child.
+    const labels=candidates.filter(node=>!candidates.some(other=>other!==node&&node.contains?.(other)));
+    if(!labels.length||labels.length>6)return null;
+    const charts=[];
+    for(const [index,label] of labels.entries()){
+      const next=labels[index+1],svg=graphics.find(node=>Boolean(label.compareDocumentPosition(node)&4));
+      if(svg?.tagName?.toLowerCase()!=='svg'||svg.closest('.q4-idmtable-exhibit')||next&&!(next.compareDocumentPosition(svg)&2)||charts.some(chart=>chart.svg===svg))return null;
+      const chart=inspectShiftAnswer(svg,prompt);if(!chart)return null;
+      charts.push({...chart,instruction:clean(label.textContent)});
+    }
+    if(charts.length===1)return charts[0];
+    return {mode:'curve-answers',svg:charts[0].svg,charts,prompt,scenarios:charts.map((_,i)=>i+1),series:charts.flatMap(chart=>chart.series),referenceData:charts.map((chart,index)=>({scenario:index+1,instruction:chart.instruction,chart:chart.referenceData})),populated:charts.every(chart=>chart.populated),partial:charts.some(chart=>chart.populated)&&!charts.every(chart=>chart.populated)};
+  }
+  const ppfIdentities=new WeakMap();
+  function ppfPoints(node){
+    const raw=node.getAttribute('d')||'',n='([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)';
+    const match=new RegExp('^\\s*M\\s*'+n+'[,\\s]+'+n+'\\s*C\\s*'+n+'[,\\s]+'+n+'[,\\s]+'+n+'[,\\s]+'+n+'[,\\s]+'+n+'[,\\s]+'+n+'\\s*$').exec(raw);
+    if(!match)return null;const a=match.slice(1).map(Number);
+    if(a.some(value=>!Number.isFinite(value)))return null;
+    return [0,2,4,6].map(i=>({x:a[i],y:a[i+1]}));
+  }
+  const samePpfPoints=(a,b)=>!!a&&!!b&&a.length===4&&b.length===4&&a.every((p,i)=>Math.hypot(p.x-b[i].x,p.y-b[i].y)<1);
+  function inspectPpf(svg,prompt=''){
+    try{
+      if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!StudyMedia.drawn(svg)||!/(?:production possibilities frontier|\bPPF\b)/i.test(prompt)||!/(?:show what happens|shift|move|adjust|drag)/i.test(prompt))return null;
+      const identity=ppfIdentities.get(svg),win=svg.ownerDocument.defaultView;
+      const paths=[...svg.querySelectorAll('path')],visible=node=>StudyMedia.drawn(node)&&Number(win.getComputedStyle(node).opacity||1)>.01;
+      const color=node=>(win.getComputedStyle(node).stroke||node.getAttribute('stroke')||'').toLowerCase();
+      const rgb=value=>{const hex=/^#([\da-f]{6})$/i.exec(value),m=/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(value);return hex?[0,2,4].map(i=>parseInt(hex[1].slice(i,i+2),16)):m?m.slice(1).map(Number):null;};
+      const colored=node=>{const values=rgb(color(node));return values&&Math.max(...values)-Math.min(...values)>25;};
+      const candidates=paths.filter(node=>visible(node)&&node.getAttribute('clip-path')&&ppfPoints(node)&&colored(node)&&(!identity||color(node)===identity.color));
+      const curves=[...new Map(candidates.map(node=>[JSON.stringify(ppfPoints(node)),node])).values()];if(curves.length!==1)return null;
+      const node=curves[0],points=ppfPoints(node),[a,b,c,d]=points;
+      if(Math.abs(a.y-b.y)>1||Math.abs(c.x-d.x)>1||!(a.x<b.x&&b.x<c.x&&a.y<c.y&&c.y<d.y))return null;
+      const axes=paths.filter(visible).map(path=>{
+        const m=/^M([\d.+-]+)[,\s]+([\d.+-]+)L([\d.+-]+)[,\s]+([\d.+-]+)$/.exec(path.getAttribute('d')||'');
+        return m?{x1:+m[1],y1:+m[2],x2:+m[3],y2:+m[4]}:null;
+      }).filter(Boolean);
+      const horizontal=axes.filter(axis=>Math.abs(axis.y1-axis.y2)<.1&&Math.abs(axis.y1-d.y)<1&&Math.min(axis.x1,axis.x2)<=a.x+1&&Math.max(axis.x1,axis.x2)>d.x+8);
+      const vertical=axes.filter(axis=>Math.abs(axis.x1-axis.x2)<.1&&Math.abs(axis.x1-a.x)<1&&Math.max(axis.y1,axis.y2)>=d.y-1&&Math.min(axis.y1,axis.y2)<a.y-8);
+      if(horizontal.length!==1||vertical.length!==1)return null;
+      const bounds={left:a.x,bottom:d.y,right:Math.max(horizontal[0].x1,horizontal[0].x2),top:Math.min(vertical[0].y1,vertical[0].y2)};
+      const baselines=paths.filter(path=>visible(path)&&path.getAttribute('clip-path')&&!colored(path)).map(ppfPoints).filter(p=>p&&Math.abs(p[0].x-bounds.left)<1&&Math.abs(p[3].y-bounds.bottom)<1);
+      const originals=[...new Map(baselines.map(p=>[JSON.stringify(p),p])).values()];if(originals.length!==1)return null;
+      const original=originals[0];if(identity&&!samePpfPoints(original,identity.original))return null;
+      const labels=[...svg.querySelectorAll('text')].filter(visible).map(label=>({text:clean(label.textContent),center:toolCenter(svg,label)})).filter(label=>label.text);
+      if(labels.some(label=>/^[\d.,%+-]+$/.test(label.text))||!labels.some(label=>/^PPF$/i.test(label.text)))return null;
+      const xs=labels.filter(label=>label.center.y>bounds.bottom+8&&label.center.x>bounds.left&&label.center.x<bounds.right);
+      const ys=labels.filter(label=>label.center.x<bounds.left-8&&label.center.y>bounds.top&&label.center.y<bounds.bottom);
+      if(xs.length!==1||ys.length!==1)return null;
+      const referenceData={source:'Rendered PPF curve, axes and intercept handles',mode:'ppf-intercepts',label:'PPF',xAxis:xs[0].text,yAxis:ys[0].text,note:'A bowed-out frontier with independently draggable axis intercepts. Axes have no numeric tick values. Choose increase, decrease or unchanged for each axis intercept; do not invent coordinates.'};
+      if(identity&&(referenceData.xAxis!==identity.referenceData.xAxis||referenceData.yAxis!==identity.referenceData.yAxis))return null;
+      if(!identity)ppfIdentities.set(svg,{original,color:color(node),referenceData});
+      return {mode:'ppf-intercepts',svg,node,points,original,bounds,prompt,referenceData:identity?.referenceData||referenceData,series:[{label:'PPF',color:color(node)}],populated:!samePpfPoints(points,original)};
+    }catch{return null;}
+  }
+  function validatePpf(value,chart,{allowPopulated=false}={}){
+    const step=Array.isArray(value)&&value.length===1?value[0]:null,choices=['increase','decrease','unchanged'];
+    if(chart?.mode!=='ppf-intercepts'||chart.populated&&!allowPopulated)throw Error('The PPF already contains changed work. Review it manually.');
+    if(!step||step.label!=='PPF'||!choices.includes(step.x)||!choices.includes(step.y)||Object.keys(step).some(key=>!['label','x','y'].includes(key)))throw Error('Return one PPF plan with x and y intercept changes: increase, decrease or unchanged.');
+    if(step.x==='unchanged'&&step.y==='unchanged')throw Error('A no-change PPF answer requires manual review.');
+    return [{label:'PPF',x:step.x,y:step.y}];
+  }
+  function ppfRetained(chart,receipt){
+    return !!chart&&receipt?.placed===true&&samePpfPoints(chart.points,receipt.points)&&samePpfPoints(chart.original,receipt.original);
+  }
+  async function applyPpf(chart,value,guard,status=()=>{}){
+    const [plan]=validatePpf(value,chart),doc=chart.svg.ownerDocument,win=doc.defaultView;
+    const overlays=['mindtap-assistant-panel','study-assignment-ui'].map(id=>doc.getElementById(id)).filter(Boolean).map(el=>({el,visibility:el.style.visibility}));
+    const current=()=>inspectPpf(chart.svg,chart.prompt);
+    const equal=(a,b)=>Math.abs(a-b)<1.1;
+    const changed=(next,prior,axis,direction)=>direction==='unchanged'?equal(next,prior):direction==='increase'?(axis==='x'?next>prior+2:next<prior-2):(axis==='x'?next<prior-2:next>prior+2);
+    const screen=point=>{const p=chart.svg.createSVGPoint();p.x=point.x;p.y=point.y;const matrix=chart.svg.getScreenCTM();if(!matrix)throw Error('The PPF is not visible.');const q=p.matrixTransform(matrix);return {x:q.x,y:q.y};};
+    try{
+      if(!guard()||!samePpfPoints(current()?.points,chart.points))throw Error('The PPF changed while waiting for AI.');
+      for(const {el} of overlays)el.style.visibility='hidden';
+      for(const axis of ['x','y']){
+        if(plan[axis]==='unchanged')continue;
+        if(!guard()||!chart.svg.isConnected)throw Error('Stopped.');
+        chart.svg.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+        for(let i=0;i<3;i++)await new Promise(resolve=>win.requestAnimationFrame(resolve));
+        const fresh=current();if(!fresh)throw Error('The PPF controls changed.');
+        const index=axis==='x'?3:0,other=axis==='x'?0:3,from=fresh.points[index],to={...from},span=axis==='x'?fresh.bounds.right-fresh.bounds.left:fresh.bounds.bottom-fresh.bounds.top;
+        const sign=(plan[axis]==='increase'?1:-1)*(axis==='x'?1:-1),boundary=axis==='x'?(sign>0?fresh.bounds.right:fresh.bounds.left):(sign>0?fresh.bounds.bottom:fresh.bounds.top);
+        const distance=Math.min(span*.25,Math.abs(boundary-from[axis])*.5);if(distance<4)throw Error('There is insufficient space to move this PPF intercept.');
+        to[axis]+=sign*distance;status('Moving the '+(axis==='x'?fresh.referenceData.xAxis:fresh.referenceData.yAxis)+' PPF intercept…');
+        await toolGesture(fresh,screen(from),screen(to),guard);
+        const after=current();
+        if(!after||!changed(after.points[index][axis],from[axis],axis,plan[axis])||!equal(after.points[index][axis==='x'?'y':'x'],from[axis==='x'?'y':'x'])||!equal(after.points[other].x,fresh.points[other].x)||!equal(after.points[other].y,fresh.points[other].y))throw Error('MindTap did not retain the requested PPF pivot. Auto stopped before grading.');
+      }
+      const placed=current();
+      if(!placed||!changed(placed.points[3].x,chart.original[3].x,'x',plan.x)||!changed(placed.points[0].y,chart.original[0].y,'y',plan.y))throw Error('The PPF intercepts do not match the requested changes.');
+      const receipt={completed:1,placed:true,points:placed.points.map(p=>({...p})),original:chart.original.map(p=>({...p}))};
+      await new Promise(resolve=>setTimeout(resolve,500));
+      if(!guard()||!ppfRetained(current(),receipt))throw Error('MindTap reverted the PPF. Auto stopped before grading.');
+      return receipt;
+    }finally{for(const {el,visibility} of overlays)el.style.visibility=visibility;}
   }
   const curveAnswerIdentities=new WeakMap();
   function inspectShiftAnswer(svg,prompt=''){
-    if(!/\badjust the graph to show\b/i.test(prompt))return null;
+    if(!shiftInstruction.test(prompt))return null;
     const identity=curveAnswerIdentities.get(svg);
     const data=readReference(svg,{allowQualitative:true,includeGeometry:true,curveLabels:identity?.curves});
     if(!data||data.series.length!==2||data.geometry?.length!==2||!['Supply','Demand'].every(label=>data.series.some(s=>s.label===label)))return null;
@@ -166,6 +286,32 @@
     return {mode:'curve-answer',svg,series,scenarios:[1],prompt,referenceData:identity?.referenceData||qualitative,populated:Boolean(identity?.placed&&curvesMatch({series},identity.placed))};
   }
   const inspectCurveChart=chart=>chart?.mode==='curve-answer'?inspectShiftAnswer(chart.svg,chart.prompt):inspectCurves(chart.svg,chart.prompt);
+  function validateCurveAnswers(value,chart,{allowPopulated=false}={}){
+    if(chart.partial&&!allowPopulated)throw Error('Some market graphs already contain completed shifts. Review the remaining graphs manually.');
+    if(chart.populated&&!allowPopulated)throw Error('The market graphs already contain a confirmed shift. Review existing work first.');
+    if(!Array.isArray(value)||value.length!==chart.charts.length)throw Error('Return exactly one shift for each market graph.');
+    return chart.charts.map((target,index)=>{
+      const step=value[index];
+      if(step?.scenario!==index+1)throw Error('Market graph shifts must follow their numbered instruction order.');
+      validateCurvePlan([{...step,scenario:1}],target);
+      return {scenario:index+1,label:step.label,direction:step.direction};
+    });
+  }
+  function curveAnswersRetained(chart,receipt){
+    return !!chart&&receipt?.completed===chart.charts.length&&receipt.placed?.length===chart.charts.length&&chart.charts.every((target,index)=>curvesMatch(inspectCurveChart(target),receipt.placed[index]));
+  }
+  async function applyCurveAnswers(chart,value,guard,status=()=>{}){
+    const plan=validateCurveAnswers(value,chart),placed=[];
+    if(!guard()||!chart.charts.every(target=>curvesMatch(inspectCurveChart(target),target)))throw Error('A market graph changed while waiting for AI. Ask again.');
+    for(const [index,target] of chart.charts.entries()){
+      if(!guard()||!placed.every((result,i)=>curvesMatch(inspectCurveChart(chart.charts[i]),result)))throw Error('A completed market graph changed. Auto stopped.');
+      status('Market graph '+(index+1)+' of '+chart.charts.length+'…');
+      const result=await applyCurveAnswer(target,[{...plan[index],scenario:1}],guard,status);placed.push(result.placed);
+    }
+    const receipt={completed:placed.length,placed};
+    if(!guard()||!curveAnswersRetained(chart,receipt))throw Error('A market graph placement was not retained. Auto stopped before grading.');
+    return receipt;
+  }
   function validateCurvePlan(value,chart){
     if(!Array.isArray(value)||value.length!==chart.scenarios.length)throw Error('AI must return one curve shift for each scenario.');
     return chart.scenarios.map((scenario,index)=>{
@@ -318,6 +464,195 @@
     curveAnswerIdentities.get(chart.svg).placed={series:placed.series.map(({label,color,ends})=>({label,color,ends}))};
     return {completed:1,placed};
   }
+  const toolColors=new WeakMap();
+  const toolNumber=value=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(clean(value))?Number(value):null;
+  function toolPath(node){
+    const d=node.getAttribute('d')||'',n='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?';
+    if(!new RegExp('^M'+n+'[, ]'+n+'(?:L'+n+'[, ]'+n+')+$','i').test(d.replace(/\s+/g,' ').trim()))return null;
+    return [...d.matchAll(new RegExp('[ML]('+n+')[, ]('+n+')','ig'))].map(match=>({x:Number(match[1]),y:Number(match[2])}));
+  }
+  function toolCenter(svg,node){
+    const box=node.getBBox(),p=svg.createSVGPoint();p.x=box.x+box.width/2;p.y=box.y+box.height/2;
+    const point=p.matrixTransform(svg.getScreenCTM().inverse().multiply(node.getScreenCTM()));return {x:point.x,y:point.y};
+  }
+  function toolVisible(node){
+    const style=node.ownerDocument.defaultView.getComputedStyle(node);
+    return style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity||1)>0.01;
+  }
+  function inspectTools(svg,prompt=''){
+    try{
+      if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!/(?:plot|graph)/i.test(prompt)||!/(?:connected points|points?\s*\([^)]*symbol|line\s*\([^)]*(?:square|diamond)\s+symbol)/i.test(prompt))return null;
+      const texts=[...svg.querySelectorAll('text')].map(node=>({text:clean(node.textContent),x:number(node.getAttribute('x')),y:number(node.getAttribute('y'))})).filter(t=>t.text&&t.x!==null&&t.y!==null);
+      const numeric=texts.map(t=>({...t,value:toolNumber(t.text)})).filter(t=>t.value!==null);
+      function groups(axis,other){
+        const groups=[];for(const t of numeric){let group=groups.find(g=>Math.abs(g[0][other]-t[other])<0.5);if(!group)groups.push(group=[]);group.push(t);}
+        return groups.map(g=>g.sort((a,b)=>a[axis]-b[axis])).filter(g=>{
+          if(g.length<3||new Set(g.map(t=>t.value)).size!==g.length)return false;
+          const first=g[0],last=g.at(-1),slope=(last.value-first.value)/(last[axis]-first[axis]);
+          return slope&&g.every(t=>Math.abs((t.value-first.value)/slope+first[axis]-t[axis])<0.1);
+        });
+      }
+      const axes=[];for(const x of groups('x','y'))for(const y of groups('y','x'))if(x.at(-1).value>x[0].value&&y.at(-1).value<y[0].value&&y[0].x<x[0].x&&x[0].x-y[0].x<80&&x[0].y>y.at(-1).y&&x[0].y-y.at(-1).y<60)axes.push({x,y});
+      if(axes.length!==1)return null;
+      const {x,y}=axes[0],plot={left:x[0].x,right:x.at(-1).x,top:y[0].y,bottom:y.at(-1).y};
+      const shapes=[...svg.querySelectorAll('rect,path,circle')].filter(node=>!node.closest('defs')&&toolVisible(node)),series=[],cached=toolColors.get(svg)||new Map();
+      for(const sample of shapes.filter(n=>n.tagName.toLowerCase()==='path')){
+        const points=toolPath(sample);if(points?.length!==2||Math.abs(points[0].y-points[1].y)>0.1||Math.min(...points.map(p=>p.x))<plot.right+15||Math.abs(points[0].x-points[1].x)<15||Math.abs(points[0].x-points[1].x)>80)continue;
+        const center={x:(points[0].x+points[1].x)/2,y:points[0].y};
+        const parts=texts.filter(t=>t.x>plot.right+15&&t.y>center.y+25&&t.y<center.y+55).sort((a,b)=>a.x-b.x);
+        if(!parts.length||parts.length>2)return null;
+        const label=parts.map(p=>p.text).join(parts.length===2&&/^\d+$/.test(parts[1].text)?'':' ');
+        const markers=shapes.filter(n=>{
+          if(n===sample||Number(n.getAttribute('fill-opacity')||1)===0)return false;
+          const box=n.getBBox();if(box.width<4||box.width>18||box.height<4||box.height>18)return false;
+          const p=toolCenter(svg,n);return Math.hypot(p.x-center.x,p.y-center.y)<2;
+        });
+        if(markers.length!==1)return null;
+        const marker=markers[0],kind=marker.tagName.toLowerCase()==='circle'?'connected-points':['rect','path'].includes(marker.tagName.toLowerCase())?'line':null;
+        if(!kind)return null;
+        const color=cached.get(label)||sample.getAttribute('stroke');if(!color||color==='none')return null;
+        cached.set(label,color);series.push({label,color,kind,marker,sample});
+      }
+      // Standalone point tools have the same native drag targets but no line
+      // swatch. Read every palette slot so mixed plots cannot omit markers.
+      // Aplia can add duplicate transparent targets while a tool is hovered.
+      const slots=[];
+      for(const slot of shapes.filter(n=>n.tagName.toLowerCase()==='rect'&&Number(n.getAttribute('fill-opacity')||1)===0)){
+        const box=slot.getBBox();if(box.x<plot.right+15||box.width!==40||box.height!==30)continue;
+        const center={x:box.x+box.width/2,y:box.y+box.height/2};
+        if(slots.some(p=>Math.hypot(p.x-center.x,p.y-center.y)<2))continue;slots.push(center);
+        if(series.some(s=>Math.hypot(toolCenter(svg,s.marker).x-center.x,toolCenter(svg,s.marker).y-center.y)<2))continue;
+        const markers=shapes.filter(n=>{
+          if(Number(n.getAttribute('fill-opacity')||1)<=0.01||n.getAttribute('fill')==='none')return false;
+          const b=n.getBBox();return b.width>=4&&b.width<=18&&b.height>=4&&b.height<=18&&Math.hypot(toolCenter(svg,n).x-center.x,toolCenter(svg,n).y-center.y)<2;
+        });
+        const parts=texts.filter(t=>t.x>plot.right+15&&t.y>center.y+25&&t.y<center.y+55);
+        if(markers.length!==1||parts.length!==1)return null;
+        const marker=markers[0],label=parts[0].text,color=cached.get(label)||marker.getAttribute('fill');
+        if(!['path','rect','circle'].includes(marker.tagName.toLowerCase())||!color||color==='none')return null;
+        cached.set(label,color);series.push({label,color,kind:'point',marker});
+      }
+      if(!series.length||series.length>6||new Set(series.map(s=>s.label)).size!==series.length||new Set(series.map(s=>s.color)).size!==series.length)return null;
+      toolColors.set(svg,cached);
+      const chart={mode:'cartesian-tools',svg,prompt,plot,xTicks:x.map(t=>({value:t.value,pos:t.x})),yTicks:y.map(t=>({value:t.value,pos:t.y})),series,yAxisLabel:texts.find(t=>t.x<plot.left&&toolNumber(t.text)===null)?.text||'',unitSuffix:''};
+      const marks=readTools(chart),inside=p=>p.x>=plot.left-1&&p.x<=plot.right+1&&p.y>=plot.top-1&&p.y<=plot.bottom+1;
+      const colored=color=>{const m=/^#([0-9a-f]{6})$/i.exec(color||'');if(!m)return false;const rgb=[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16));return Math.max(...rgb)-Math.min(...rgb)>18;};
+      // A used palette can turn gray. Existing colored work still counts as
+      // populated even when this SVG has no cached palette identity yet.
+      chart.populated=marks.some(item=>item.points.length>0)||shapes.some(node=>{
+        const points=node.tagName.toLowerCase()==='path'?toolPath(node):null;
+        const box=node.getBBox(),filledMark=box.width>=4&&box.width<=18&&box.height>=4&&box.height<=18&&node.getAttribute('fill')&&node.getAttribute('fill')!=='none'&&Number(node.getAttribute('fill-opacity')||1)>0.01&&series.some(s=>s.kind==='point'&&s.marker.tagName===node.tagName)&&inside(toolCenter(svg,node));
+        return filledMark||points?.length>=2&&colored(node.getAttribute('stroke'))&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)>1&&points.some(inside)||node.tagName.toLowerCase()==='circle'&&colored(node.getAttribute('fill'))&&inside(toolCenter(svg,node));
+      });
+      return chart;
+    }catch{return null;}
+  }
+  function readTools(chart){
+    const {svg,plot}=chart,inside=p=>p.x>=plot.left-1&&p.x<=plot.right+1&&p.y>=plot.top-1&&p.y<=plot.bottom+1;
+    const raw=[...svg.querySelectorAll('rect,path,circle')].filter(n=>!n.closest('defs')),shapes=raw.filter(toolVisible);
+    const small=shapes.filter(n=>{const b=n.getBBox();return b.width>=4&&b.width<=18&&b.height>=4&&b.height<=18&&Number(n.getAttribute('fill-opacity')||1)>0.01&&inside(toolCenter(svg,n));});
+    return chart.series.map(series=>{
+      const paths=shapes.filter(n=>n.tagName.toLowerCase()==='path'&&n.getAttribute('stroke')===series.color).map(n=>toolPath(n)).filter(points=>points?.length>=2&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)>1&&points.some(inside));
+      if(series.kind==='connected-points')return {...series,points:small.filter(n=>n.tagName.toLowerCase()==='circle'&&n.getAttribute('fill')===series.color).map(node=>({node,...toolCenter(svg,node)}))};
+      if(series.kind==='point')return {...series,points:small.filter(n=>n.tagName.toLowerCase()===series.marker.tagName.toLowerCase()&&n.getAttribute('fill')===series.color).map(node=>({node,...toolCenter(svg,node)}))};
+      const onLine=p=>paths.some(points=>{const a=points[0],b=points.at(-1);return Math.abs((p.x-a.x)*(b.y-a.y)-(p.y-a.y)*(b.x-a.x))/Math.hypot(b.x-a.x,b.y-a.y)<1.5;});
+      return {...series,points:raw.filter(n=>{const b=n.getBBox();return b.width>=4&&b.width<=18&&b.height>=4&&b.height<=18&&n.getAttribute('fill')==='#ffffff'&&['rect','path'].includes(n.tagName.toLowerCase())&&inside(toolCenter(svg,n))&&onLine(toolCenter(svg,n));}).map(node=>({node,...toolCenter(svg,node)}))};
+    });
+  }
+  function validateTools(value,chart,{allowPopulated=false}={}){
+    if(!chart||chart.populated&&!allowPopulated)throw Error('The graph already contains plotted work. Review it before continuing.');
+    if(!Array.isArray(value)||value.length!==chart.series.length||new Set(value.map(v=>v?.label)).size!==value.length)throw Error('Return exactly one graph entry for every visible tool label.');
+    return chart.series.map(series=>{
+      const entry=value.find(v=>v?.label===series.label),points=entry?.points;
+      if(!Array.isArray(points)||(series.kind==='point'?points.length!==1:series.kind==='line'?points.length!==2:points.length<2||points.length>12))throw Error('Lines need two endpoints; point tools need exactly one point; connected points need an ordered set of 2–12 points.');
+      const result=points.map(p=>{
+        if(typeof p?.x!=='number'||typeof p?.y!=='number'||!Number.isFinite(p.x)||!Number.isFinite(p.y)||p.x<Math.min(...chart.xTicks.map(t=>t.value))||p.x>Math.max(...chart.xTicks.map(t=>t.value))||p.y<Math.min(...chart.yTicks.map(t=>t.value))||p.y>Math.max(...chart.yTicks.map(t=>t.value)))throw Error('Graph coordinates must be numbers within the labelled axes.');
+        return {x:p.x,y:p.y};
+      });
+      if(new Set(result.map(p=>p.x+':'+p.y)).size!==result.length)throw Error('Graph endpoints and connected points must be distinct.');
+      return {label:series.label,color:series.color,kind:series.kind,points:result};
+    });
+  }
+  function toolRetained(chart,plan){
+    if(!chart)return false;
+    const actual=readTools(chart);
+    return plan.every(entry=>{
+      const item=actual.find(s=>s.label===entry.label);if(!item||item.points.length!==entry.points.length)return false;
+      const targets=entry.points.map(p=>coordinate(chart,p));
+      const matches=(point,target)=>{const p=chart.svg.createSVGPoint();p.x=point.x;p.y=point.y;const s=p.matrixTransform(chart.svg.getScreenCTM());return Math.hypot(s.x-target.x,s.y-target.y)<3;};
+      // Line endpoint order is immaterial. Connected-point order controls shape.
+      return item.kind==='line'?targets.every(target=>item.points.some(p=>matches(p,target))):targets.every((target,i)=>matches(item.points[i],target));
+    });
+  }
+  async function toolGesture(chart,from,to,guard){
+    const doc=chart.svg.ownerDocument,win=doc.defaultView;
+    const transform=(at,matrix)=>{const p=chart.svg.createSVGPoint();p.x=at.x;p.y=at.y;const q=p.matrixTransform(matrix);return {x:q.x,y:q.y};};
+    const matrix=chart.svg.getScreenCTM();if(!matrix)throw Error('The graph is not visible.');
+    const start=transform(from,matrix.inverse()),end=transform(to,matrix.inverse());
+    const screen=p=>{const current=chart.svg.getScreenCTM();if(!current)throw Error('The graph is not visible.');return transform(p,current);};
+    const targetAt=p=>{
+      const target=doc.elementFromPoint(p.x,p.y);if(!target||!chart.svg.contains(target)){
+        const r=chart.svg.getBoundingClientRect?.();
+        console.warn('Study Assistant graph drag blocked',JSON.stringify({point:p,viewport:{width:win.innerWidth,height:win.innerHeight},graph:r&&{left:r.left,top:r.top,width:r.width,height:r.height},scrollTop:doc.scrollingElement?.scrollTop,hit:target?.tagName}));
+        throw Error('The graph control is covered or outside the viewport.');
+      }
+      return target;
+    };
+    const emit=(target,type,p,buttons)=>{
+      const event=new win.MouseEvent(type,{bubbles:true,cancelable:true,view:win,button:0,buttons,clientX:p.x,clientY:p.y});Object.defineProperty(event,'which',{value:1});target.dispatchEvent(event);
+    };
+    if(!guard())throw Error('Stopped.');
+    // Check both endpoints before picking up a marker. A clipped destination
+    // must not leave another half-dragged point on the graph.
+    const initial=screen(start),target=targetAt(initial);targetAt(screen(end));let last=initial;
+    try{
+      emit(target,'mousedown',initial,1);
+      for(let i=1;i<=32;i++){
+        if(!guard())throw Error('Stopped.');
+        // Native focus/scrolling can move an embedded SVG after mousedown.
+        // Keep the path in graph space and remeasure its screen coordinates.
+        last=screen({x:start.x+(end.x-start.x)*i/32,y:start.y+(end.y-start.y)*i/32});
+        emit(targetAt(last),'mousemove',last,1);await new Promise(r=>win.requestAnimationFrame(r));
+      }
+    }finally{
+      // Mouseup must reach Raphael's document handler even if an overlay or
+      // viewport clipping caused the drag to fail. Hit testing again can fail
+      // for the same reason and leave the native drag active.
+      emit(target.isConnected===false?doc:target,'mouseup',last,0);
+    }
+    await new Promise(r=>win.requestAnimationFrame(()=>win.requestAnimationFrame(r)));if(!guard())throw Error('Stopped.');
+  }
+  async function applyTools(chart,value,guard,status=()=>{}){
+    const plan=validateTools(value,chart),doc=chart.svg.ownerDocument;
+    const overlays=['mindtap-assistant-panel','study-assignment-ui'].map(id=>doc.getElementById(id)).filter(Boolean).map(el=>({el,visibility:el.style.visibility}));
+    for(const {el} of overlays)el.style.visibility='hidden';
+    try{
+      for(const entry of plan){
+        if(!guard()||!chart.svg.isConnected)throw Error('The graph changed or Auto stopped.');
+        const fresh=inspectTools(chart.svg,chart.prompt),series=fresh?.series.find(s=>s.label===entry.label);
+        if(!series||series.kind!==entry.kind||series.color!==entry.color)throw Error('The graph tool changed.');
+        await makeVisible(fresh,series,guard);status('Plotting '+entry.label+'…');
+        const center=node=>{const r=node.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};};
+        if(entry.kind==='connected-points'||entry.kind==='point'){
+          for(const point of entry.points){const current=inspectTools(chart.svg,chart.prompt),handle=current?.series.find(s=>s.label===entry.label);if(!handle)throw Error('The connected-point tool changed.');await toolGesture(current,center(handle.marker),coordinate(current,point),guard);}
+        }else{
+          const middle={x:(entry.points[0].x+entry.points[1].x)/2,y:(entry.points[0].y+entry.points[1].y)/2};
+          await toolGesture(fresh,center(series.marker),coordinate(fresh,middle),guard);
+          let line=readTools(fresh).find(s=>s.label===entry.label);if(line?.points.length!==2)throw Error('MindTap did not create the line’s two endpoint handles.');
+          const handles=[...line.points];
+          for(let i=0;i<2;i++){
+            // The first endpoint may be redrawn when the second is moved.
+            line=readTools(fresh).find(s=>s.label===entry.label);const from=line?.points.find(p=>p.node===handles[i].node)||line?.points.find(p=>Math.hypot(p.x-handles[i].x,p.y-handles[i].y)<2);
+            if(!from)throw Error('The line endpoint changed before it could be moved.');
+            await toolGesture(fresh,center(from.node),coordinate(fresh,entry.points[i]),guard);
+          }
+        }
+        if(!toolRetained(fresh,[entry]))throw Error('MindTap did not retain the '+entry.label+' coordinates. Review the graph.');
+      }
+      await new Promise(r=>setTimeout(r,350));if(!guard()||!toolRetained(chart,plan))throw Error('The graph placement changed before verification.');
+      return {completed:plan.length};
+    }finally{for(const {el,visibility} of overlays)el.style.visibility=visibility;}
+  }
   function inspect(svg,prompt=''){
     // Do not depend on the chart library's optional <desc> text: some Aplia
     // builds expose the same interactive SVG without that metadata (or use
@@ -364,6 +699,9 @@
     return {svg,xTicks,yTicks,years,plot,series,populated,yAxisLabel,unitSuffix};
   }
   function validate(value,chart,{allowPopulated=false}={}){
+    if(chart?.mode==='curve-answers')return validateCurveAnswers(value,chart,{allowPopulated});
+    if(chart?.mode==='ppf-intercepts')return validatePpf(value,chart,{allowPopulated});
+    if(chart?.mode==='cartesian-tools')return validateTools(value,chart,{allowPopulated});
     if(chart?.mode==='curve-shifts'||chart?.mode==='curve-answer')return validateCurvePlan(value,chart);
     if(!chart||chart.populated&&!allowPopulated)throw Error('This graph is unsupported or already contains plotted work. Review it manually.');
     if(!Array.isArray(value)||value.length!==chart.series.length)throw Error('AI must return one complete point series for each graph legend entry.');
@@ -410,10 +748,36 @@
     // symbols can sit above that iframe's viewport even while the plot is
     // visible. Raphaël ignores drags whose starting point is outside the
     // viewport, so center the SVG before measuring either endpoint.
-    chart.svg.scrollIntoView({block:'center',inline:'center'});
-    await new Promise(resolve=>chart.svg.ownerDocument.defaultView.requestAnimationFrame(()=>chart.svg.ownerDocument.defaultView.requestAnimationFrame(resolve)));
+    chart.svg.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const win=chart.svg.ownerDocument.defaultView;
+    if(chart.mode==='cartesian-tools'){
+      // Raphael's off-plot placeholder geometry can make SVG.scrollIntoView
+      // leave the actual SVG viewport below the frame. Center the measured
+      // viewport explicitly in the assignment document, before any pickup.
+      const bounds=chart.svg.getBoundingClientRect();
+      if(typeof win.scrollBy==='function')win.scrollBy({
+        top:Number.isFinite(bounds.height)&&bounds.height<win.innerHeight?bounds.top+(bounds.height-win.innerHeight)/2:0,
+        left:Number.isFinite(bounds.width)&&bounds.width<win.innerWidth?bounds.left+(bounds.width-win.innerWidth)/2:0,
+        behavior:'instant'
+      });
+      let previous=null,stable=0;
+      for(let i=0;i<45&&stable<3;i++){
+        await new Promise(resolve=>win.requestAnimationFrame(resolve));if(!guard())throw Error('Stopped.');
+        const box=chart.svg.getBoundingClientRect();
+        // Aplia can restore its old focus scroll on the next frame, after
+        // scrollIntoView has returned. Recenter a clipped graph, then require
+        // consecutive stable, visible frames instead of accepting that jump.
+        const vertical=Number.isFinite(box.height)&&box.height<win.innerHeight&&(box.top<8||box.top+box.height>win.innerHeight-8);
+        const horizontal=Number.isFinite(box.width)&&box.width<win.innerWidth&&(box.left<0||box.left+box.width>win.innerWidth);
+        if((vertical||horizontal)&&typeof win.scrollBy==='function'){
+          win.scrollBy({top:vertical?box.top+(box.height-win.innerHeight)/2:0,left:horizontal?box.left+(box.width-win.innerWidth)/2:0,behavior:'instant'});stable=0;previous=null;continue;
+        }
+        stable=previous&&Math.abs(box.left-previous.left)<0.25&&Math.abs(box.top-previous.top)<0.25?stable+1:0;previous=box;
+      }
+      if(stable<3)throw Error('The graph is still moving. Stop scrolling, then retry.');
+    }else await new Promise(resolve=>win.requestAnimationFrame(()=>win.requestAnimationFrame(resolve)));
     if(!guard())throw Error('Stopped.');
-    const r=series.marker.getBoundingClientRect(),win=chart.svg.ownerDocument.defaultView;
+    const r=series.marker.getBoundingClientRect();
     const visible=r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<win.innerWidth&&r.top<win.innerHeight;
     if(!visible)throw Error('MindTap’s graph point marker is outside the assignment viewport. Scroll the graph into view and retry.');
   }
@@ -462,5 +826,5 @@
       if(!hasPoint(chart,series,point))throw Error(`MindTap did not retain the ${series.label} point for ${point.x}. Auto stopped.`);
     }finally{if(overlay)overlay.style.visibility=priorVisibility;}
   }
-  globalThis.StudyMindTapGraph={inspect,readReference,inspectCurves,shiftAnswerTarget,inspectShiftAnswer,inspectCurveChart,validateCurvePlan,curvesMatch,moveCurve,applyCurvePlan,applyCurveAnswer,validate,coordinate,valueAtPosition,yearAtPosition,makeVisible,hasPoint,drag};
+  globalThis.StudyMindTapGraph={inspect,inspectTools,validateTools,validateCurveAnswers,applyCurveAnswers,curveAnswersRetained,readTools,toolRetained,applyTools,inspectPpf,validatePpf,ppfRetained,applyPpf,readReference,readDescription,inspectCurves,shiftAnswerTarget,inspectShiftAnswer,inspectCurveChart,validateCurvePlan,curvesMatch,moveCurve,applyCurvePlan,applyCurveAnswer,validate,coordinate,valueAtPosition,yearAtPosition,makeVisible,hasPoint,drag};
 })();

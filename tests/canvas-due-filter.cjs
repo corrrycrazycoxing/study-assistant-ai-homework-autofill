@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const local={},session={},updates=[],listeners=[],now=2000000000000;
 const area=data=>({get:async()=>structuredClone(data),set:async values=>{Object.assign(data,structuredClone(values));if(data===local)for(const listener of listeners)listener(Object.fromEntries(Object.entries(values).map(([key,newValue])=>[key,{newValue}])),'local');}});
 const ctx={URL,Date:class extends Date{static now(){return now;}},StudyBuild:{id:'test'},config:async()=>({}),chrome:{runtime:{id:'ext'},storage:{session:area(session),local:area(local),onChanged:{addListener:fn=>listeners.push(fn)}},tabs:{query:async()=>[],update:async(id,data)=>updates.push({id,...data}),sendMessage:async()=>({received:true})}}};
-vm.createContext(ctx);for(const path of ['shared/config.js','shared/canvas-mcgraw-course.js','shared/canvas-quiz.js','shared/course-ui.js','background/canvas-quiz-course.js','background/canvas-mcgraw-course.js'])vm.runInContext(fs.readFileSync(path,'utf8'),ctx);ctx.StudyConfig.detect=()=> 'canvas';
+vm.createContext(ctx);for(const path of ['shared/course-dates.js','shared/config.js','shared/canvas-mcgraw-course.js','shared/canvas-quiz.js','shared/course-ui.js','background/canvas-quiz-course.js','background/canvas-mcgraw-course.js'])vm.runInContext(fs.readFileSync(path,'utf8'),ctx);ctx.StudyConfig.detect=()=> 'canvas';
 const C=ctx.StudyCanvasMcGrawCourse,origin='https://canvas.example.edu',course=origin+'/courses/1',list=course+'/assignments';
 const sender=url=>({id:'ext',frameId:0,tab:{id:1},documentId:'page',url});
 const send=(type,values={},url=list)=>ctx.canvasMcGrawCourse({type,...values},sender(url));
@@ -33,7 +33,8 @@ const input=checked=>({checked,addEventListener(name,callback){this.change=callb
  await send('canvasCourseStart',{...retryOptions,courses:[{title:'Course',url:course}]},origin+'/');
  r=await send('canvasCourseScan',{items:retryRows});assert.deepEqual(Array.from(r.run.items,item=>item.url),[quiz],'multi-course retry respects dates and stays limited to saved issues');
  assert(local.canvasCourseIssueBank[origin][quiz+'9'],'filtered-out issue is preserved');
+ session.canvasMcGrawCourse.phase='done';await send('canvasCourseStart',{items:[{title:'Bounded reading',url:quiz+'99',kind:'quiz',dueAt:now-1000}],dueStartAt:now-10000,dueEndAt:now+10000,assignmentTypes:{homework:false,quiz:true}});await send('canvasCourseListReady');r=await send('canvasCourseQuizOverview',{title:'Bounded reading',dueAt:now+100000},quiz+'99');assert(r.skipped);assert.equal(session.canvasMcGrawCourse.phase,'returning','a changed quiz deadline is rechecked against the fixed custom range before timer start');
  for(const file of ['content-scripts/canvas-mcgraw-course.js','sidepanel/panel.html','sidepanel/panel.js'])assert.match(fs.readFileSync(file,'utf8'),/only-past-due|only-overdue/);
- assert.match(fs.readFileSync('sidepanel/panel.js','utf8'),/onlyPastDue:/);
+ assert.match(fs.readFileSync('sidepanel/panel.js','utf8'),/\.\.\.courseDateSelection\(\)/);
  console.log('PASS past-due-only/all/upcoming compatibility, exclusive persisted shared controls, single/multi-course queue filtering, unknown dates and launch-time homework/quiz rechecks');
 })().catch(error=>{console.error(error);process.exitCode=1;});

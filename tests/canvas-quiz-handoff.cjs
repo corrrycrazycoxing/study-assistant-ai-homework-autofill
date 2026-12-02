@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const origin='https://demo.instructure.com',list=origin+'/courses/1/assignments',quiz=origin+'/courses/1/quizzes/2',book='https://notebook.google.com/notebook/reading';
+const origin='https://canvas.csuchico.edu',list=origin+'/courses/1/assignments',quiz=origin+'/courses/1/quizzes/2',book='https://notebook.google.com/notebook/reading';
 const state={},sent=[],updates=[],uses=[],settings={};
 const sender=(url=quiz,tab=1,frameId=0)=>({id:'ext',tab:{id:tab,windowId:1},frameId,documentId:url.endsWith('/take')?'player':'overview',url});
 const ctx={URL,Date,config:async()=>settings,StudyQuizLifecycle:{recordUse:async(...args)=>uses.push(args)},chrome:{runtime:{id:'ext'},storage:{session:{get:async()=>structuredClone(state),set:async value=>Object.assign(state,structuredClone(value)),remove:async key=>delete state[key]}},tabs:{query:async()=>[],update:async(id,value)=>updates.push({id,...value}),sendMessage:async(...args)=>sent.push(args)}}};vm.createContext(ctx);

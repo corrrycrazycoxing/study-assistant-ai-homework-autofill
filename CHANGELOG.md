@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.0.0 — 2026-12-02
+
+### Added
+- Unified Canvas course inventory and upcoming-work agenda with due-today, due-this-week and custom date-range run filters.
+- Directly added publisher courses, proactive assignment scans and opt-in experimental Canvas-to-publisher workflows, including linked syllabuses and Google Docs.
+- Draggable shared panels with saved corner positions, compact Controls, course progress and persistent run review.
+- MindTap question-type discovery, saved question/part receipts, manual question skipping and an optional skip-and-continue setting.
+- More MindTap graph, curve, checkbox, numeric-table and multistep controls, with retained-placement checks before grading.
+- Optional MindTap course assignment submission after verified completeness; Canvas quiz submission remains separately configurable.
+- Local full-course rehearsals and question-type fixtures; launch/countdown and completion animations.
+
+### Fixed
+- Prevent passive Canvas inventory polling and stale publisher workflows from starting scans or redirecting the dashboard.
+- Recover skipped assignments for explicit retries, preserve native first-question handoffs, and stop refreshes from restarting old runs.
+- Fix Pearson AI request serialization, question recovery, native save/return and durable course-run reporting.
+- Track MindTap graph geometry through iframe scrolling, release interrupted drags, and bind separate market instructions to their own graphs.
+- Accept explicit none-applies checkbox answers and save unresolved question issues without falsely completing or submitting their assignment.
+- Show a single course reconnect notice after extension reloads and remove disconnected duplicate controls.
+- Clean up only owned publisher/notebook tabs and return to the initiating Canvas tab after scans.
+- Improve Connect journal/worksheet/requirement traversal, SmartBook results and supported question-type discovery.
+
+### Verification
+- Full repository regression, syntax, deterministic build and ZIP allowlist checks passed.
+- Local browser rehearsals cover question skipping, checkbox-none answers, independent market shifts and graph scrolling. Native MindTap point placement was verified without grading or submission.
+- Full live completion across every publisher, experimental workflow and question type is not claimed. Review unsupported questions and saved issues in the native site.
+
 ## 2.9.0 — 2026-11-17
 
 ### Added

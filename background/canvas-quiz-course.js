@@ -56,6 +56,7 @@ async function canvasCourseQuiz(message,sender,run,save){
     const matches=entry=>(entry.url===quiz||entry.url===item.url||entry.assignmentUrl===item.url)&&C.titleMatches(entry.title,item.title);
     const latest=canvasCatalogs[run.origin]?.courses?.find(course=>course.url+'/assignments'===run.listUrl)?.items?.find(matches),saved=run.coursePolicies?.[run.listUrl]?.metadata?.find(matches);
     const dueAt=Number.isFinite(message.dueAt)?message.dueAt:latest?latest.dueAt:Number.isFinite(item.dueAt)?item.dueAt:saved?.dueAt;
+    if(Number.isFinite(run.dueStartAt)&&!C.dateAllowed(dueAt,run)){run.phase='returning';run.issues.push({title:item.title,url:quiz,reason:'Skipped: due date is outside the selected work period or unavailable.'});await save();await chrome.tabs.update(run.tab,{url:run.listUrl,active:true});return {received:true,skipped:true};}
     if(run.onlyPastDue&&!C.isPastDue(dueAt)){
       run.phase='returning';run.issues.push({title:item.title,url:quiz,reason:'Skipped: not past due or due date unavailable.'});await save();
       await chrome.tabs.update(run.tab,{url:run.listUrl,active:true});return {received:true,skipped:true};
@@ -92,6 +93,12 @@ async function canvasCourseQuiz(message,sender,run,save){
   if(message.type==='canvasCourseQuizPlayer'){
     if(run.phase!=='quiz-launching'||u.pathname!==new URL(quiz).pathname+'/take'||Date.now()-run.quizLaunched>120000)return {received:false};
     run.phase='quiz-running';run.playerTab=run.tab;await save();const {readingsJob:job}=await chrome.storage.session.get('readingsJob');await StudyQuizLifecycle.recordUse(sender,run.quizNotebook,job?.bookTab);return {received:true,start:true,url:run.quizNotebook,sourceTitle:message.title};
+  }
+  if(message.type==='canvasCourseQuizReview'){
+    if(run.phase!=='quiz-running'||!quiz||u.pathname!==new URL(quiz).pathname+'/take')return {received:false};
+    run.phase='quiz-review';
+    await save();
+    return {received:true};
   }
   if(message.type==='canvasCourseQuizIssue'&&['opening','quiz-preparing','quiz-launching','quiz-running','attention'].includes(run.phase)){
     if(message.stopped===true){

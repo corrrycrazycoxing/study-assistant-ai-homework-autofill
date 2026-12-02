@@ -139,6 +139,7 @@
     const unfinished=enabled.filter(item=>!item.scored);
     if(!unfinished.length)return 'Canvas marks the assignments of the selected types as submitted or scored.';
     const dated=unfinished.filter(item=>dateAllowed(item.dueAt,policy));
+    if(!dated.length&&Number.isFinite(policy.dueStartAt))return 'No unfinished assignments have a confirmed due date in the selected period.';
     if(!dated.length)return policy.onlyPastDue
       ? 'No unfinished assignments have a confirmed past due date.'
       : 'The unfinished assignments are past due. Turn off Skip past-due assignments to include them.';
@@ -166,8 +167,9 @@
     return ['unfinished','started'].includes(snapshot.status)&&(!skipPastDue||Number.isFinite(snapshot.dueAt));
   }
   function isPastDue(time,now=Date.now()){return Number.isFinite(time)&&time<now;}
-  function datePolicy(value={}){return {onlyPastDue:value.onlyPastDue===true,skipPastDue:value.onlyPastDue!==true&&value.skipPastDue===true};}
+  function datePolicy(value={}){if(globalThis.StudyCourseDates)return StudyCourseDates.policy(value);return {onlyPastDue:value.onlyPastDue===true,skipPastDue:value.onlyPastDue!==true&&value.skipPastDue===true};}
   function dateAllowed(time,value,now=Date.now()){
+    if(globalThis.StudyCourseDates)return StudyCourseDates.allowed(time,value,now);
     const policy=datePolicy(value);
     return policy.onlyPastDue?isPastDue(time,now):!policy.skipPastDue||!isPastDue(time,now);
   }

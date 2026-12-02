@@ -12,3 +12,5 @@ context.answer={f1:'12'};protectedField.current={kind:'dropdown',selectedValues:
 protectedField.current={kind:'dropdown',selectedValues:['Existing']};blank.answered=true;assert.throws(()=>context.validate(),/field changed while waiting/);
 blank.answered=false;assert.equal(context.validate().length,1);
 console.log('PASS MindTap partial answer validation writes only requested blanks and rejects protected/changed/extra fields');
+
+blank.kind='checkbox';blank.options=['Consumption','Investment','Government Purchases','Net Exports'];blank.current={kind:'checkbox',selectedValues:[]};context.pending.fields=[blank];context.pending.allFields=fresh.fields;context.answer={f1:[]};assert.equal(context.validate()[0].value.length,0,'check all that apply accepts an explicit none-applies array');context.answer={f1:['Unknown']};assert.throws(()=>context.validate(),/displayed options/);context.answer={f1:['Consumption','Consumption']};assert.throws(()=>context.validate(),/displayed options/);context.answer={f1:''};assert.throws(()=>context.validate(),/displayed options/);

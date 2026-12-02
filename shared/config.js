@@ -5,6 +5,10 @@
   const pacingNames={normal:'Instant Auto',slow:'Timed Auto',human:'Human pace',review:'Guided Answers'};
   const names={mcgraw:'McGraw-Hill',pearson:'Pearson MyLab',canvas:'Canvas',mindtap:'MindTap Aplia'};
   const defaults=Object.fromEntries(platforms.map(p=>[p,{pauseBeforeSubmit:false,showExplanation:true,preferNotebook:p==='canvas',notebookUrl:'',doubleCreditMode:false,randomConfidence:false,replaceExisting:false,pacingMode:'normal',humanSpeed:'typical',humanMinSeconds:15,humanMaxSeconds:3600,useSuggestedTime:true,reviewSeconds:30,reviewMinSeconds:5,reviewMaxSeconds:120,advanceSeconds:3,smoothScroll:true,quizOverviewEnabled:true,includePictures:false}]));
+  defaults.canvas.autoSubmitQuiz=false;
+  defaults.mindtap.includeInProgress=false;
+  defaults.mindtap.autoSubmitAssignments=false;
+  defaults.mindtap.skipQuestionErrors=false;
   const pacingKeys=['pacingMode','humanSpeed','humanMinSeconds','humanMaxSeconds','useSuggestedTime','reviewSeconds','reviewMinSeconds','reviewMaxSeconds','advanceSeconds'];
   const pacingDefaults=Object.fromEntries(pacingKeys.map(key=>[key,defaults.mcgraw[key]]));
   function detect(url,custom=[]){
@@ -34,6 +38,7 @@
     if(!courseAllowed('pearson',data))hidden.push('#study-pearson-course-shell','#study-pearson-course');
     if(!courseAllowed('mindtap',data))hidden.push('#study-mindtap-course');
     if(!allowed('canvas',data)||!featureEnabled(data,'canvasQuizLauncher'))hidden.push('#study-canvas-quiz-launch');
+    if(!featureEnabled(data,'testingTools')||!allowed('mcgraw',data))hidden.push('#study-mcgraw-results-tester');
     const platform=detect(location.href,data.canvasOrigins||[]);
     if(platform&&!allowed(platform,data))hidden.push('#study-assignment-ui','.study-pace-controls','#study-assistant-welcome','#study-connect-assistant','#canvas-assistant-panel','#mylab-assistant-panel','#mindtap-assistant-panel','.study-pacing');
     style.textContent=hidden.length?hidden.join(',')+'{display:none!important}':'';
@@ -98,7 +103,7 @@
       if(part)f.groupLabel=prefix;
       // Table headings and choice-linked numbers identify the destination more precisely.
       const cell=el?.closest('td,th'),row=cell?.closest('tr'),table=cell?.closest('table');
-      if(row){const rowName=words([...row.children].find(c=>c!==cell&&!c.querySelector('input,select,textarea,.eqEditor,.responseCell'))),column=tableColumn(table,row,cell,words);const context=[rowName,column].filter(Boolean).join(' · ');if(context){f.displayLabel=[prefix,context].filter(Boolean).join(' · ');f.label=f.displayLabel;}}
+      if(row){const rowName=words([...row.children].find(c=>c!==cell&&!c.querySelector('input,select,textarea,.eqEditor,.responseCell'))),column=tableColumn(table,row,cell,clean);const context=[rowName,column].filter(Boolean).join(' · ');if(context){f.displayLabel=[prefix,context].filter(Boolean).join(' · ');f.label=f.displayLabel;}}
     }
     return fields;
   }
