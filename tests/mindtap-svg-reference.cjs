@@ -48,6 +48,12 @@ assert(qualitative,'explicitly ungraded word-choice graphs can use qualitative d
 assert.equal(qualitative.mode,'qualitative');assert.equal(qualitative.series.find(s=>s.label==='Supply').direction,'upward');
 assert.equal(qualitative.series.find(s=>s.label==='Demand').direction,'downward');
 assert(qualitative.series.every(s=>!s.points),'pixel positions are not presented as invented chart values');
+const aggregateLabels=texts.filter(n=>['Supply','Demand'].includes(n.textContent));
+for(const n of aggregateLabels)n.textContent=n.textContent==='Supply'?'AS':'AD';
+const aggregate=context.StudyMindTapGraph.readReference(svg,{allowQualitative:true});assert(aggregate,'visible AD/AS qualitative references are readable without invented ticks');
+assert.equal(aggregate.series.find(s=>s.label==='AD').direction,'downward');assert.equal(aggregate.series.find(s=>s.label==='AS').direction,'upward');
+assert.equal(read(),null,'AD/AS references cannot fabricate numeric coordinates');
+for(const n of aggregateLabels)n.textContent=n.textContent==='AS'?'Supply':'Demand';
 const source=fs.readFileSync('content-scripts/mindtap.js','utf8');
 assert(source.includes('references.every(Boolean)'),'every graphic must be read before bypassing picture capture');
 assert(source.includes('series:graph.series.map(s=>s.label)},referenceData]'),'rendered reference data participates in question-change detection');

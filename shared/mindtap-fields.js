@@ -27,7 +27,7 @@
     return Number.isFinite(left)&&Number.isFinite(right)&&left===right;
   }
   function requiresManualGraph({hasDiagram=false,text=''}={}){
-    return Boolean(hasDiagram)&&/\b(?:plot|drag)\b|\b(?:adjust|shift|move)\s+(?:the\s+)?(?:appropriate\s+)?(?:graph|curves?|supply|demand)\b|\bshow what happens\b[\s\S]*\b(?:production possibilities frontier|PPF)\b/i.test(String(text));
+    return Boolean(hasDiagram)&&/\b(?:plot|drag)\b|\b(?:adjust|shift|move)\s+(?:the\s+)?(?:appropriate\s+)?(?:graph|curves?|supply|demand)\b|\busing the graph,?\s+(?:shift|illustrate)\b|\bshift\s+(?:either|both)\s+(?:the\s+)?(?:AS|AD|aggregate supply|aggregate demand)\b|\bshow the effects?\b|\bshow what happens\b[\s\S]*\b(?:production possibilities frontier|PPF)\b/i.test(String(text));
   }
   globalThis.StudyMindTapFields={hasAnswer,sameNumber,requiresManualGraph};
 })();

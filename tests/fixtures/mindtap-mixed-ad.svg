@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="574" height="440">
+<rect x="0" y="0" width="520" height="440" fill="#ffffff" stroke="none"/>
+<path d="M50,370L370,370M50,50L50,370" stroke="#666666" fill="none"/>
+<path d="M460,70L508,70" stroke="#b8b8b8" fill="none"/><circle cx="484" cy="70" r="5" fill="#ffffff" stroke="#777777"/>
+<path d="M370.0064,370.0064L49.9936,49.9936" stroke="#83acd3" fill="none" stroke-width="4" data-curve="Aggregate Demand"/>
+<text x="432" y="106">Aggregate Demand</text><text x="-33.5" y="213">PRICE LEVEL</text><text x="185.5" y="403">OUTPUT</text><text x="252.5" y="289" data-curve-label="Aggregate Demand">Aggregate Demand</text>
+</svg>

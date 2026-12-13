@@ -22,6 +22,9 @@ function chart(svgSource=fixture){
 }
 const ctx={setTimeout:callback=>callback()};vm.createContext(ctx);vm.runInContext(source,ctx);const api=ctx.StudyMindTapGraph;
 const original=chart(),g=api.inspectTools(original.svg,prompt);assert(g,'the captured live SVG is recognized');assert.equal(g.mode,'cartesian-tools');assert.equal(g.xTicks.length,9);assert.equal(g.yTicks.length,6);assert.deepEqual(Array.from(g.series,s=>[s.label,s.kind]),[['MS1','line'],['Money Demand','connected-points'],['MS2','line']]);assert.equal(g.populated,false);
+const pointWording=api.inspectTools(chart().svg,'Use the orange line (square point) to graph the new supply of loanable funds as a result of this government policy.');
+assert(pointWording,'the saved Chapter 13 wording square point must not require the word symbol');
+assert.equal(pointWording.series.find(s=>s.label==='MS1').kind,'line','singular line remains a whole line, not a supply point series');
 const plan=[{label:'MS1',points:[{x:4,y:0},{x:4,y:1.25}]},{label:'Money Demand',points:[{x:2,y:1},{x:2.5,y:0.75},{x:4,y:0.5},{x:8,y:0.25}]},{label:'MS2',points:[{x:2.5,y:0},{x:2.5,y:1.25}]}];
 assert.equal(api.validate(plan,g).length,3);assert.deepEqual({...api.coordinate(g,{x:2.5,y:0.75})},{x:150,y:180});
 assert.throws(()=>api.validate(plan.slice(1),g),/every visible/);assert.throws(()=>api.validate([{...plan[0],label:'Unknown'},...plan.slice(1)],g),/Lines need/);assert.throws(()=>api.validate([{...plan[0],points:[{x:4,y:0},{x:4,y:2}]},...plan.slice(1)],g),/within/);assert.throws(()=>api.validate([{...plan[0],points:[{x:4,y:0},{x:4,y:0}]},...plan.slice(1)],g),/distinct/);assert.throws(()=>api.validate([{...plan[0],points:[{x:'4',y:0},{x:4,y:1}]},...plan.slice(1)],g),/numbers/);

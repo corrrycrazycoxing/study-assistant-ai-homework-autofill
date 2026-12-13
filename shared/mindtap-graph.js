@@ -3,6 +3,22 @@
   'use strict';
   const clean=value=>String(value??'').replace(/\s+/g,' ').trim();
   const number=value=>{const n=Number(String(value).replace(/,/g,''));return Number.isFinite(n)?n:null;};
+  function alignTickLabels(svg,texts,project=(_node,p)=>p){
+    // Raphael rounds some text anchors by one pixel. Anchor numeric labels
+    // to their actual short axis tick strokes, rather than relaxing linearity.
+    const marks=[],n='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+    for(const node of svg.querySelectorAll('path')){
+      if(!toolVisible(node))continue;
+      const raw=node.getAttribute('d')||'',pairs=[...raw.matchAll(new RegExp('M('+n+')[,\\s]+('+n+')L('+n+')[,\\s]+('+n+')','g'))];
+      if(!pairs.length||pairs.map(m=>m[0]).join('').replace(/\s/g,'')!==raw.replace(/\s/g,''))continue;
+      for(const m of pairs){const a=project(node,{x:+m[1],y:+m[2]}),b=project(node,{x:+m[3],y:+m[4]});if(!a||!b)continue;const length=Math.hypot(b.x-a.x,b.y-a.y);if(length>=3&&length<=12)marks.push({x:(a.x+b.x)/2,y:(a.y+b.y)/2,vertical:Math.abs(a.x-b.x)<.01,horizontal:Math.abs(a.y-b.y)<.01});}
+    }
+    return texts.map(t=>{
+      if(!/^[+-]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)%?$/.test(t.text))return t;
+      const xs=[...new Set(marks.filter(m=>m.vertical&&Math.abs(m.x-t.x)<=1.1&&t.y-m.y>=5&&t.y-m.y<=30).map(m=>m.x))],ys=[...new Set(marks.filter(m=>m.horizontal&&Math.abs(m.y-t.y)<=1.1&&m.x-t.x>=5&&m.x-t.x<=80).map(m=>m.y))];
+      return {...t,x:xs.length===1?xs[0]:t.x,y:ys.length===1?ys[0]:t.y};
+    });
+  }
   // Some reference diagrams have no numeric axes (for example a bowed PPF).
   // Their authored accessible image description is usable for word choices,
   // but cannot authorize plotting, interpolation or numeric answers.
@@ -30,9 +46,9 @@
   }
   // Read only rendered chart geometry, never player answer keys or scripts.
   // Limit the no-picture path to labelled straight lines on linear axes.
-  function readReference(svg,{allowQualitative=false,includeGeometry=false,curveLabels=null}={}){
+  function readReference(svg,{allowQualitative=false,includeGeometry=false,curveLabels=null,excludePalette=false}={}){
     try{
-      if(curveLabels&&(!allowQualitative||!includeGeometry||curveLabels.length!==2||new Set(curveLabels.map(s=>s.color)).size!==2))return null;
+      if(curveLabels&&(!allowQualitative||!includeGeometry||![1,2,3].includes(curveLabels.length)||new Set(curveLabels.map(s=>s.color)).size!==curveLabels.length))return null;
       if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!StudyMedia.drawn(svg))return null;
       const win=svg.ownerDocument.defaultView,base=svg.getScreenCTM();if(!base)return null;
       const point=(node,x,y)=>{
@@ -42,13 +58,13 @@
         return Number.isFinite(result.x)&&Number.isFinite(result.y)?{x:result.x,y:result.y}:null;
       };
       const numeric=text=>/^[+-]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)%?$/.test(text)?number(text.replace(/%$/,'')):null;
-      const texts=[...svg.querySelectorAll('text')].filter(StudyMedia.drawn).map(node=>{
+      const texts=alignTickLabels(svg,[...svg.querySelectorAll('text')].filter(StudyMedia.drawn).map(node=>{
         const text=clean(node.textContent),x=node.getAttribute('x'),y=node.getAttribute('y');
         if(!text||x===null||y===null||!Number.isFinite(Number(x))||!Number.isFinite(Number(y)))return null;
         const pos=point(node,Number(x),Number(y));if(!pos)return null;
         const box=node.getBBox(),center=point(node,box.x+box.width/2,box.y+box.height/2);
         return {text,...pos,center: center||pos,value:numeric(text)};
-      }).filter(Boolean);
+      }).filter(Boolean),(node,p)=>point(node,p.x,p.y));
       const grouped=(axis,other)=>{
         const groups=[];
         for(const item of texts.filter(item=>item.value!==null)){
@@ -103,6 +119,7 @@
           ends=[a,b];
         }
         ends=ends.map(p=>point(node,p.x,p.y));
+        if(excludePalette&&ends.every(p=>p&&p.x>bounds.right))continue;
         // A shifted curve's full path can extend beyond the SVG while its
         // visible section is clipped to the plot. Geometry-enabled curve
         // controls need that intercept to verify movement. Ordinary numeric
@@ -115,12 +132,38 @@
         if(!candidates.some(item=>item.key===key))candidates.push({key,color,ends,node});
       }
       if(!candidates.length||candidates.length>8)return null;
-      const labels=texts.filter(t=>t.value===null&&t.center.x>bounds.left&&t.center.x<bounds.right&&t.center.y>bounds.top&&t.center.y<bounds.bottom&&(x||/^(?:supply|demand)(?:\s*\d+)?$/i.test(t.text))),used=new Set();
+      let labels=texts.filter(t=>t.value===null&&t.center.x>bounds.left&&t.center.x<bounds.right&&t.center.y>bounds.top&&t.center.y<bounds.bottom&&(x||/^(?:supply|demand|AD|AS|aggregate demand|aggregate supply)(?:\s*\d+)?$/i.test(t.text)));
+      const used=new Set(),namedPoints=[];
+      // Static diagrams can label individual markers X/Y in addition to AD.
+      // Read those marker coordinates separately; they are not extra curves.
+      // A label alone cannot supply a coordinate or authorize graph editing.
+      if(x&&!includeGeometry){
+        const pointLabels=labels.filter(label=>/^[A-Z](?:[0-9]|['′])?$/.test(label.text));
+        if(pointLabels.length){
+          const markers=[...svg.querySelectorAll('circle,rect,path,polygon')].filter(StudyMedia.drawn).map(node=>{
+            const style=win.getComputedStyle(node),fill=(style.fill||node.getAttribute('fill')||'none').toLowerCase();
+            if(/^(?:none|transparent|white|#fff(?:fff)?|rgba\(0,\s*0,\s*0,\s*0\))$/.test(fill)||Number(style.fillOpacity)===0)return null;
+            const box=node.getBBox();if(box.width<3||box.height<3||box.width>24||box.height>24)return null;
+            const center=point(node,box.x+box.width/2,box.y+box.height/2);
+            return center&&center.x>=bounds.left&&center.x<=bounds.right&&center.y>=bounds.top&&center.y<=bounds.bottom?{node,...center}:null;
+          }).filter(Boolean),assigned=new Set();
+          for(const label of pointLabels){
+            const near=markers.map(marker=>({marker,distance:Math.hypot(label.center.x-marker.x,label.center.y-marker.y)})).filter(item=>item.distance<35).sort((a,b)=>a.distance-b.distance);
+            // A lone letter can also be a genuine curve label (D/S).
+            // Only classify it as a point when a rendered marker exists.
+            if(!near.length)continue;
+            if(near[1]&&near[1].distance-near[0].distance<5||assigned.has(near[0].marker.node)||used.has(label.text))return null;
+            const marker=near[0].marker;assigned.add(marker.node);used.add(label.text);
+            namedPoints.push({label:label.text,x:round(map(x,'x',marker.x)),y:round(map(y,'y',marker.y))});
+          }
+          labels=labels.filter(label=>!used.has(label.text));
+        }
+      }
       const distance=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);};
       const series=[],guides=[];
       for(const candidate of candidates){
         const known=curveLabels?.find(s=>s.color===candidate.color);
-        const near=labels.map(label=>({label,distance:distance(label.center,...candidate.ends)})).filter(item=>item.distance<40).sort((a,b)=>a.distance-b.distance);
+        const near=labels.map(label=>({label,distance:(excludePalette?Math.min(distance(label.center,...candidate.ends),distance(label,...candidate.ends)):distance(label.center,...candidate.ends))})).filter(item=>item.distance<40).sort((a,b)=>a.distance-b.distance);
         if(x&&(Math.abs(candidate.ends[0].x-candidate.ends[1].x)<0.25||Math.abs(candidate.ends[0].y-candidate.ends[1].y)<0.25)&&near.every(item=>candidates.some(other=>other!==candidate&&Math.abs(other.ends[0].x-other.ends[1].x)>=0.25&&Math.abs(other.ends[0].y-other.ends[1].y)>=0.25&&distance(item.label.center,...other.ends)<40))){
           // Calculator crosshairs are rendered chart data too. Keep their
           // calibrated coordinates, without inventing a curve name for them.
@@ -138,7 +181,8 @@
       }
       if(!series.length||(curveLabels?series.length!==curveLabels.length:labels.some(label=>!used.has(label.text))))return null;
       if(!x){
-        if(!series.some(s=>/^supply$/i.test(s.label))||!series.some(s=>/^demand$/i.test(s.label)))return null;
+        const pair=(a,b)=>series.some(s=>a.test(s.label))&&series.some(s=>b.test(s.label));
+        if(!pair(/^supply$/i,/^demand$/i)&&!pair(/^(?:AS|aggregate supply)$/i,/^(?:AD|aggregate demand)$/i)&&!(includeGeometry&&series.length===1&&/^(?:AD|aggregate demand)$/i.test(series[0].label)))return null;
         return {source:'Rendered SVG labels and straight-line directions',mode:'qualitative',axisLabels:texts.filter(t=>t.value===null&&!used.has(t.text)).map(t=>t.text),series,note:'No numeric axis values are available. Use only qualitative relationships; do not infer numerical coordinates.',...(includeGeometry?{geometry:candidates}: {})};
       }
       const intersections=[];
@@ -148,7 +192,41 @@
         const u=((a.x-c.x)*(c.y-d.y)-(a.y-c.y)*(c.x-d.x))/den,v=-((a.x-b.x)*(a.y-c.y)-(a.y-b.y)*(a.x-c.x))/den;
         if(u>=0&&u<=1&&v>=0&&v<=1)intersections.push({series:[series[i].label,series[j].label],x:round(a.x+u*(b.x-a.x)),y:round(a.y+u*(b.y-a.y))});
       }
-      return {source:'Rendered SVG labels and straight-line coordinates',xAxis:{ticks:x.map(t=>t.value)},yAxis:{ticks:y.map(t=>t.value)},axisLabels:texts.filter(t=>t.value===null&&!used.has(t.text)).map(t=>t.text),series,intersections,...(guides.length?{guides}:{}),...(includeGeometry?{geometry:candidates}: {})};
+      return {source:'Rendered SVG labels and straight-line coordinates',xAxis:{ticks:x.map(t=>t.value)},yAxis:{ticks:y.map(t=>t.value)},axisLabels:texts.filter(t=>t.value===null&&!used.has(t.text)).map(t=>t.text),series,intersections,...(namedPoints.length?{namedPoints}:{}),...(guides.length?{guides}:{}),...(includeGeometry?{geometry:candidates}: {})};
+    }catch{return null;}
+  }
+  function readTimeSeries(svg,prompt=''){
+    try{
+      if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!StudyMedia.drawn(svg))return null;
+      const texts=[...svg.querySelectorAll('text')].filter(StudyMedia.drawn).map(n=>({text:clean(n.textContent),x:Number(n.getAttribute('x')),y:Number(n.getAttribute('y'))}));
+      if(!texts.some(t=>/^YEAR$/i.test(t.text)))return null;
+      const years=texts.filter(t=>/^\d{4}(?:\.\d+)?$/.test(t.text)&&Number(t.text)>=1800&&Number(t.text)<=2200),baseline=Math.max(...years.map(t=>t.y));
+      const xs=years.filter(t=>Math.abs(t.y-baseline)<.5).sort((a,b)=>a.x-b.x);
+      if(xs.length<3)return null;
+      const ys=texts.filter(t=>/^[+-]?[\d,]+(?:\.\d+)?$/.test(t.text)&&t.x<xs[0].x&&t.y<baseline).sort((a,b)=>a.y-b.y);
+      if(ys.length<3||new Set(ys.map(t=>t.x)).size!==1)return null;
+      const calibrate=(ticks,axis)=>{
+        const first=ticks[0],last=ticks.at(-1),value=t=>Number(t.text.replace(/,/g,'')),scale=(value(last)-value(first))/(last[axis]-first[axis]);
+        if(!Number.isFinite(scale)||!scale||ticks.some(t=>Math.abs(value(t)-value(first)-(t[axis]-first[axis])*scale)>1e-5))throw Error('Uncalibrated axes');
+        return p=>Number((value(first)+(p-first[axis])*scale).toFixed(6));
+      };
+      const mapX=calibrate(xs,'x'),mapY=calibrate(ys,'y'),lines=[],shaded=[];
+      const bottom=ys.at(-1).y,top=ys[0].y,left=xs[0].x,right=xs.at(-1).x+(xs.at(-1).x-xs.at(-2).x);
+      const inside=p=>p.x>=left-.1&&p.x<=right+.1&&p.y>=top-30&&p.y<=bottom+.1;
+      for(const node of svg.querySelectorAll('path')){
+        if(!StudyMedia.drawn(node))continue;
+        const points=toolPath(node);if(!points||points.some(p=>!inside(p)))continue;
+        const stroke=(node.getAttribute('stroke')||'').toLowerCase(),rgb=/^#([\da-f]{6})$/.exec(stroke);
+        if(!rgb)continue;const values=[0,2,4].map(i=>parseInt(rgb[1].slice(i,i+2),16));if(Math.max(...values)-Math.min(...values)<20)continue;
+        if(points.length>=4&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)<.1){shaded.push({from:mapX(Math.min(...points.map(p=>p.x))),to:mapX(Math.max(...points.map(p=>p.x)))});continue;}
+        if(node.getAttribute('fill')!=='none'||points.length!==2||points[1].x<=points[0].x)return null;
+        lines.push({color:stroke,points});
+      }
+      if(lines.length<2||lines.length>100||new Set(lines.map(l=>l.color)).size!==1)return null;
+      lines.sort((a,b)=>a.points[0].x-b.points[0].x);
+      if(lines.some((line,i)=>i&&Math.hypot(line.points[0].x-lines[i-1].points[1].x,line.points[0].y-lines[i-1].points[1].y)>.1))return null;
+      const points=[lines[0].points[0],...lines.map(l=>l.points[1])].map(p=>({x:mapX(p.x),y:mapY(p.y)}));
+      return {source:'Rendered segmented time-series graph',mode:'time-series-reference',axisLabels:texts.filter(t=>!/^[\d,.+-]+$/.test(t.text)).map(t=>t.text),series:[{label:'Visible time series',points}],shadedIntervals:shaded,note:'Reference only. Fractional years are positions between year ticks. Shading meaning comes from the question; this is not an editable graph.'};
     }catch{return null;}
   }
   function inspectCurves(svg,prompt=''){
@@ -162,7 +240,7 @@
     if(series.some(s=>Math.abs(s.ends[1].x-s.ends[0].x)<1||Math.abs(s.ends[1].y-s.ends[0].y)<1))return null;
     return {mode:'curve-shifts',svg,series,scenarios,prompt,referenceData,populated:false};
   }
-  const shiftInstruction=/\b(?:adjust the graph to show|(?:now\s+)?show the change in (?:the )?market)\b/i;
+  const shiftInstruction=/\b(?:adjust the graph to show|(?:now\s+)?show the change in (?:the )?market|show the effects?|using the graph,?\s+(?:shift|illustrate)|shift the curve on the graph|shift\s+(?:either|both)\s+(?:the\s+)?(?:AS|AD|aggregate supply|aggregate demand)\b)/i;
   function shiftAnswerTarget(root,graphics,prompt=''){
     // Bind the answer graph to its own rendered instruction. An earlier
     // calculator's ungraded disclosure cannot exempt this separate task.
@@ -274,27 +352,39 @@
     if(!shiftInstruction.test(prompt))return null;
     const identity=curveAnswerIdentities.get(svg);
     const data=readReference(svg,{allowQualitative:true,includeGeometry:true,curveLabels:identity?.curves});
-    if(!data||data.series.length!==2||data.geometry?.length!==2||!['Supply','Demand'].every(label=>data.series.some(s=>s.label===label)))return null;
+    if(!data||![1,2,3].includes(data.series.length)||data.geometry?.length!==data.series.length)return null;
+    const pair=(a,b)=>data.series.some(s=>a.test(s.label))&&data.series.some(s=>b.test(s.label));
+    if(!pair(/^Supply$/i,/^Demand$/i)&&!pair(/^(?:AS|aggregate supply)$/i,/^(?:AD|aggregate demand)$/i)&&!(data.series.length===1&&/^(?:AD|aggregate demand)$/i.test(data.series[0].label)))return null;
     const {geometry,...referenceData}=data;
     const series=data.series.map((item,index)=>({label:item.label,color:item.color,node:geometry[index].node,ends:geometry[index].ends})).sort((a,b)=>a.label.localeCompare(b.label));
-    if(series.some(s=>Math.abs(s.ends[1].x-s.ends[0].x)<1||Math.abs(s.ends[1].y-s.ends[0].y)<1))return null;
+    const fixed=series.filter(s=>/^LRAS$/i.test(s.label)),movable=series.filter(s=>!fixed.includes(s));
+    if(![1,2].includes(movable.length)||movable.some(s=>Math.abs(s.ends[1].x-s.ends[0].x)<1||Math.abs(s.ends[1].y-s.ends[0].y)<1))return null;
+    if(fixed.length&&(fixed.length!==1||!pair(/^AS$/i,/^AD$/i)||Math.abs(fixed[0].ends[1].x-fixed[0].ends[0].x)>.01||!data.xAxis||!/(?:restore|return)[\s\S]{0,100}\bnatural level of output\b/i.test(prompt)))return null;
     // Aplia can move curve labels independently and show coloured hover
     // helpers. Bind the two labelled curves once, then verify their actual
     // straight-line geometry by their unique original stroke colours.
     const qualitative={source:referenceData.source,mode:'qualitative',axisLabels:referenceData.axisLabels,series:series.map(s=>({label:s.label,color:s.color,direction:s.ends[1].y<s.ends[0].y?'upward':'downward'})),note:'Qualitative shift answer: no numeric shift distance is specified.'};
-    if(!identity)curveAnswerIdentities.set(svg,{curves:series.map(({label,color})=>({label,color})),referenceData:qualitative});
-    return {mode:'curve-answer',svg,series,scenarios:[1],prompt,referenceData:identity?.referenceData||qualitative,populated:Boolean(identity?.placed&&curvesMatch({series},identity.placed))};
+    const naturalOutput=fixed.length?data.series.find(s=>s.label===fixed[0].label).points[0].x:null;
+    const metadata=fixed.length?{...referenceData,mode:'natural-output',naturalOutput,editableLabels:movable.map(s=>s.label),fixedLabels:['LRAS'],note:'Shift either AD or AS to put their intersection on fixed LRAS at naturalOutput. Return the visible curve label and left/right direction. The adapter computes and verifies the exact alignment; do not move LRAS.'}:qualitative;
+    if(!identity)curveAnswerIdentities.set(svg,{curves:series.map(({label,color})=>({label,color})),referenceData:metadata});
+    return {mode:'curve-answer',svg,series,editableLabels:movable.map(s=>s.label),naturalTarget:fixed.length?{x:fixed[0].ends[0].x,label:fixed[0].label}:null,scenarios:[1],prompt,referenceData:identity?.referenceData||metadata,populated:Boolean(identity?.placed&&curvesMatch({series},identity.placed))};
   }
   const inspectCurveChart=chart=>chart?.mode==='curve-answer'?inspectShiftAnswer(chart.svg,chart.prompt):inspectCurves(chart.svg,chart.prompt);
   function validateCurveAnswers(value,chart,{allowPopulated=false}={}){
     if(chart.partial&&!allowPopulated)throw Error('Some market graphs already contain completed shifts. Review the remaining graphs manually.');
     if(chart.populated&&!allowPopulated)throw Error('The market graphs already contain a confirmed shift. Review existing work first.');
-    if(!Array.isArray(value)||value.length!==chart.charts.length)throw Error('Return exactly one shift for each market graph.');
-    return chart.charts.map((target,index)=>{
-      const step=value[index];
-      if(step?.scenario!==index+1)throw Error('Market graph shifts must follow their numbered instruction order.');
-      validateCurvePlan([{...step,scenario:1}],target);
-      return {scenario:index+1,label:step.label,direction:step.direction};
+    if(!Array.isArray(value)||value.length<chart.charts.length||value.length>chart.charts.reduce((n,target)=>n+target.series.length,0))throw Error('Return shifts for each market graph.');
+    let previous=0;
+    for(const step of value){
+      if(!Number.isInteger(step?.scenario)||step.scenario<1||step.scenario>chart.charts.length||step.scenario<previous)throw Error('Market graph shifts must follow their numbered instruction order.');
+      previous=step.scenario;
+    }
+    return chart.charts.flatMap((target,index)=>{
+      const steps=value.filter(step=>step.scenario===index+1);
+      if(!steps.length)throw Error('Return shifts for each market graph.');
+      // Repeated scenario numbers mean two distinct curves in the SAME
+      // graph. Keep the flat schema compatible with existing one-curve plans.
+      return validateCurvePlan(steps.map(step=>({...step,scenario:1})),target).map(step=>({...step,scenario:index+1}));
     });
   }
   function curveAnswersRetained(chart,receipt){
@@ -306,13 +396,25 @@
     for(const [index,target] of chart.charts.entries()){
       if(!guard()||!placed.every((result,i)=>curvesMatch(inspectCurveChart(chart.charts[i]),result)))throw Error('A completed market graph changed. Auto stopped.');
       status('Market graph '+(index+1)+' of '+chart.charts.length+'…');
-      const result=await applyCurveAnswer(target,[{...plan[index],scenario:1}],guard,status);placed.push(result.placed);
+      const steps=plan.filter(step=>step.scenario===index+1).map(step=>({...step,scenario:1}));
+      const result=await applyCurveAnswer(target,steps,guard,status);placed.push(result.placed);
     }
     const receipt={completed:placed.length,placed};
     if(!guard()||!curveAnswersRetained(chart,receipt))throw Error('A market graph placement was not retained. Auto stopped before grading.');
     return receipt;
   }
   function validateCurvePlan(value,chart){
+    if(chart.mode==='curve-answer'){
+      if(!Array.isArray(value)||!value.length||value.length>(chart.editableLabels?.length||chart.series.length))throw Error('Return one curve shift per changed curve on the answer graph.');
+      if(chart.naturalTarget&&value.length!==1)throw Error('Shift either AD or AS to restore natural output; keep LRAS fixed.');
+      if(/\b(?:shift(?:ing)?|mov(?:e|ing)|adjust(?:ing)?)\s+both\b/i.test(chart.instruction||'')&&value.length!==chart.series.length)throw Error('This graph instruction requires both curves to shift. Include both visible labels.');
+      const used=new Set();
+      return value.map(step=>{
+        if(!step||step.scenario!==1||!(chart.editableLabels||chart.series.map(s=>s.label)).includes(step.label)||!['left','right'].includes(step.direction)||Object.keys(step).some(key=>!['scenario','label','direction'].includes(key)))throw Error('Curve shifts must match the numbered scenario, visible curve label and left/right direction.');
+        if(used.has(step.label))throw Error('Each curve may be shifted only once per graph.');
+        used.add(step.label);return {scenario:1,label:step.label,direction:step.direction};
+      });
+    }
     if(!Array.isArray(value)||value.length!==chart.scenarios.length)throw Error('AI must return one curve shift for each scenario.');
     return chart.scenarios.map((scenario,index)=>{
       const step=value[index];
@@ -328,6 +430,7 @@
     if(!chart||chart.series.length!==baseline.series.length)return false;
     return baseline.series.every(original=>{
       const current=chart.series.find(s=>s.label===original.label&&s.color===original.color);if(!current)return false;
+      if(Math.abs(original.ends[1].x-original.ends[0].x)<.01)return Math.abs(current.ends[1].x-current.ends[0].x)<.01&&current.ends.every(p=>Math.abs(p.x-original.ends[0].x)<=tolerance)&&Math.abs(Math.min(...current.ends.map(p=>p.y))-Math.min(...original.ends.map(p=>p.y)))<=tolerance&&Math.abs(Math.max(...current.ends.map(p=>p.y))-Math.max(...original.ends.map(p=>p.y)))<=tolerance;
       const a=equation(original),b=equation(current),x=(original.ends[0].x+original.ends[1].x)/2;
       return Math.abs(a.slope-b.slope)<0.002&&Math.abs(a.at(x)-b.at(x))<=tolerance;
     });
@@ -370,7 +473,7 @@
         if(!inView(start)||!inView(end))continue;
         const hit=doc.elementFromPoint(start.x,start.y);
         if(!chart.svg.contains(hit)||!/^(?:path|line|polyline)$/i.test(hit?.tagName||''))continue;
-        if(before.series.some(other=>other.label!==label&&Math.abs(equation(other).at(candidateX)-candidateY)<15))continue;
+        if(before.series.some(other=>other.label!==label&&(Math.abs(other.ends[1].x-other.ends[0].x)<.01?Math.abs(other.ends[0].x-candidateX)<15:Math.abs(equation(other).at(candidateX)-candidateY)<15)))continue;
         x=candidateX;from=start;to=end;break;
       }
       if(from&&to)break;
@@ -450,21 +553,39 @@
     }catch(error){if(guard())await restore().catch(()=>{});throw error;}
   }
   async function applyCurveAnswer(chart,value,guard,status=()=>{}){
-    const [step]=validateCurvePlan(value,chart);
+    const plan=validateCurvePlan(value,chart);
     if(!guard())throw Error('Stopped.');
     if(!curvesMatch(inspectCurveChart(chart),chart))throw Error('The answer graph changed while waiting for AI. Ask again.');
-    status('Moving '+step.label+' '+step.direction+' on the answer graph…');
-    const original=chart.series.find(s=>s.label===step.label),width=Math.abs(original.ends[1].x-original.ends[0].x);
-    const placed=await moveCurve(chart,step.label,width*0.25*(step.direction==='right'?1:-1),guard,{qualitative:true});
+    let placed=chart;
+    for(const step of plan){
+      if(!guard())throw Error('Stopped.');
+      if(!curvesMatch(inspectCurveChart(chart),placed))throw Error('A completed curve shift changed. Auto stopped before grading.');
+      status('Moving '+step.label+' '+step.direction+' on the answer graph…');
+      const original=chart.series.find(s=>s.label===step.label),width=Math.abs(original.ends[1].x-original.ends[0].x);
+      let dx=width*0.25*(step.direction==='right'?1:-1);
+      if(chart.naturalTarget){
+        const other=chart.series.find(s=>s.label!==step.label&&s.label!==chart.naturalTarget.label),x=chart.naturalTarget.x;
+        dx=(equation(original).at(x)-equation(other).at(x))/equation(original).slope;
+        if(!Number.isFinite(dx)||Math.abs(dx)<2||Math.sign(dx)!==(step.direction==='right'?1:-1))throw Error('The selected curve direction does not restore natural output at LRAS. Review the policy answer.');
+      }
+      // moveCurve verifies EVERY other curve against its current geometry,
+      // including a curve shifted earlier in this plan. Never reset here.
+      placed=await moveCurve(chart,step.label,dx,guard,{qualitative:!chart.naturalTarget});
+      if(chart.naturalTarget){
+        const movable=placed.series.filter(s=>s.label!==chart.naturalTarget.label),a=equation(movable[0]),b=equation(movable[1]),intersection=(b.at(0)-a.at(0))/(a.slope-b.slope);
+        if(!Number.isFinite(intersection)||Math.abs(intersection-chart.naturalTarget.x)>1.5)throw Error('AD/AS did not align with LRAS at natural output. Auto stopped before grading.');
+      }
+    }
     // This is a graded answer, not an ungraded scenario demonstration.
     // Leave the new geometry in place and require it to survive a redraw.
     await new Promise(resolve=>setTimeout(resolve,500));
     if(!guard())throw Error('Stopped.');
     if(!curvesMatch(inspectCurveChart(chart),placed))throw Error('MindTap reverted the answer curve. Auto stopped before grading.');
     curveAnswerIdentities.get(chart.svg).placed={series:placed.series.map(({label,color,ends})=>({label,color,ends}))};
-    return {completed:1,placed};
+    return {completed:plan.length,placed};
   }
   const toolColors=new WeakMap();
+  const toolBackgrounds=new WeakMap();
   const toolNumber=value=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(clean(value))?Number(value):null;
   function toolPath(node){
     const d=node.getAttribute('d')||'',n='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?';
@@ -479,10 +600,23 @@
     const style=node.ownerDocument.defaultView.getComputedStyle(node);
     return style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity||1)>0.01;
   }
+  function paletteKind(marker,prompt){
+    // A square/diamond swatch can be either a whole line or a connected
+    // point series. The question's tool instructions distinguish them;
+    // marker shape alone does not (Supply commonly uses orange squares).
+    const tag=marker.tagName.toLowerCase(),vertices=tag==='path'?(marker.getAttribute('d')||'').match(/[ML]/g)?.length:0,symbol=tag==='circle'?'circle':tag==='rect'?'square':tag==='path'?(vertices===3?'triangle':'diamond'):null;
+    if(!symbol)return null;
+    const kinds=new Set();
+    for(const match of prompt.matchAll(/\b(connected\s+points|points|line|point)\s*\(([^)]*)\)/gi)){
+      if(new RegExp('\\b'+symbol+'\\b','i').test(match[2]))kinds.add(/points$/i.test(match[1])?'connected-points':match[1].toLowerCase());
+    }
+    if(kinds.size>1)return null;
+    return kinds.size?[...kinds][0]:tag==='circle'?'connected-points':'line';
+  }
   function inspectTools(svg,prompt=''){
     try{
-      if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!/(?:plot|graph)/i.test(prompt)||!/(?:connected points|points?\s*\([^)]*symbol|line\s*\([^)]*(?:square|diamond)\s+symbol)/i.test(prompt))return null;
-      const texts=[...svg.querySelectorAll('text')].map(node=>({text:clean(node.textContent),x:number(node.getAttribute('x')),y:number(node.getAttribute('y'))})).filter(t=>t.text&&t.x!==null&&t.y!==null);
+      if(svg?.namespaceURI!=='http://www.w3.org/2000/svg'||!/(?:plot|graph)/i.test(prompt)||!/(?:connected points|points?\s*\([^)]*(?:symbol|point)|line\s*\([^)]*(?:square|diamond|triangle)\s+(?:symbol|point))/i.test(prompt))return null;
+      const texts=alignTickLabels(svg,[...svg.querySelectorAll('text')].map(node=>({text:clean(node.textContent),x:number(node.getAttribute('x')),y:number(node.getAttribute('y'))})).filter(t=>t.text&&t.x!==null&&t.y!==null));
       const numeric=texts.map(t=>({...t,value:toolNumber(t.text)})).filter(t=>t.value!==null);
       function groups(axis,other){
         const groups=[];for(const t of numeric){let group=groups.find(g=>Math.abs(g[0][other]-t[other])<0.5);if(!group)groups.push(group=[]);group.push(t);}
@@ -508,7 +642,9 @@
           const p=toolCenter(svg,n);return Math.hypot(p.x-center.x,p.y-center.y)<2;
         });
         if(markers.length!==1)return null;
-        const marker=markers[0],kind=marker.tagName.toLowerCase()==='circle'?'connected-points':['rect','path'].includes(marker.tagName.toLowerCase())?'line':null;
+        // A plus tool can have a tiny decorative line swatch as well. Its
+        // native filled marker is a point, never a two-endpoint line.
+        const marker=markers[0],kind=/\bpoint\s*\([^)]*plus\s+symbol/i.test(prompt)&&marker.tagName.toLowerCase()==='path'&&(marker.getAttribute('d')||'').match(/[ML]/g)?.length>=8&&marker.getAttribute('fill')!=='#ffffff'?'point':paletteKind(marker,prompt);
         if(!kind)return null;
         const color=cached.get(label)||sample.getAttribute('stroke');if(!color||color==='none')return null;
         cached.set(label,color);series.push({label,color,kind,marker,sample});
@@ -535,14 +671,22 @@
       if(!series.length||series.length>6||new Set(series.map(s=>s.label)).size!==series.length||new Set(series.map(s=>s.color)).size!==series.length)return null;
       toolColors.set(svg,cached);
       const chart={mode:'cartesian-tools',svg,prompt,plot,xTicks:x.map(t=>({value:t.value,pos:t.x})),yTicks:y.map(t=>({value:t.value,pos:t.y})),series,yAxisLabel:texts.find(t=>t.x<plot.left&&toolNumber(t.text)===null)?.text||'',unitSuffix:''};
+      const priorBackground=toolBackgrounds.get(svg),background=readReference(svg,{allowQualitative:true,includeGeometry:true,excludePalette:true,curveLabels:priorBackground?.data.series.map(({label,color})=>({label,color}))});
+      if(priorBackground&&!background)return null;
+      if(background){
+        const {geometry,...data}=background,lines={series:geometry.map((item,index)=>({label:data.series[index].label,color:item.color,ends:item.ends}))};
+        if(priorBackground&&!curvesMatch(lines,priorBackground.lines))return null;
+        if(!priorBackground)toolBackgrounds.set(svg,{data,lines});chart.referenceData=priorBackground?.data||data;chart.backgroundNodes=new Set(geometry.map(item=>item.node));
+      }
       const marks=readTools(chart),inside=p=>p.x>=plot.left-1&&p.x<=plot.right+1&&p.y>=plot.top-1&&p.y<=plot.bottom+1;
       const colored=color=>{const m=/^#([0-9a-f]{6})$/i.exec(color||'');if(!m)return false;const rgb=[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16));return Math.max(...rgb)-Math.min(...rgb)>18;};
       // A used palette can turn gray. Existing colored work still counts as
       // populated even when this SVG has no cached palette identity yet.
       chart.populated=marks.some(item=>item.points.length>0)||shapes.some(node=>{
         const points=node.tagName.toLowerCase()==='path'?toolPath(node):null;
-        const box=node.getBBox(),filledMark=box.width>=4&&box.width<=18&&box.height>=4&&box.height<=18&&node.getAttribute('fill')&&node.getAttribute('fill')!=='none'&&Number(node.getAttribute('fill-opacity')||1)>0.01&&series.some(s=>s.kind==='point'&&s.marker.tagName===node.tagName)&&inside(toolCenter(svg,node));
-        return filledMark||points?.length>=2&&colored(node.getAttribute('stroke'))&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)>1&&points.some(inside)||node.tagName.toLowerCase()==='circle'&&colored(node.getAttribute('fill'))&&inside(toolCenter(svg,node));
+        const closed=(node.getAttribute('d')||'').endsWith('Z'),starXs=closed?[...(node.getAttribute('d')||'').matchAll(/[ML]([\d.+-]+)[,\s]/g)].map(m=>Number(m[1])):[],referenceStar=Boolean(chart.referenceData&&node.getAttribute('fill')==='#999999'&&new Set(starXs).size>=6);
+        const box=node.getBBox(),filledMark=!referenceStar&&box.width>=4&&box.width<=18&&box.height>=4&&box.height<=18&&node.getAttribute('fill')&&node.getAttribute('fill')!=='none'&&Number(node.getAttribute('fill-opacity')||1)>0.01&&series.some(s=>s.kind==='point'&&s.marker.tagName===node.tagName)&&inside(toolCenter(svg,node));
+        return filledMark||!chart.backgroundNodes?.has(node)&&points?.length>=2&&colored(node.getAttribute('stroke'))&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)>1&&points.some(inside)||node.tagName.toLowerCase()==='circle'&&colored(node.getAttribute('fill'))&&inside(toolCenter(svg,node));
       });
       return chart;
     }catch{return null;}
@@ -553,7 +697,7 @@
     const small=shapes.filter(n=>{const b=n.getBBox();return b.width>=4&&b.width<=18&&b.height>=4&&b.height<=18&&Number(n.getAttribute('fill-opacity')||1)>0.01&&inside(toolCenter(svg,n));});
     return chart.series.map(series=>{
       const paths=shapes.filter(n=>n.tagName.toLowerCase()==='path'&&n.getAttribute('stroke')===series.color).map(n=>toolPath(n)).filter(points=>points?.length>=2&&Math.hypot(points[0].x-points.at(-1).x,points[0].y-points.at(-1).y)>1&&points.some(inside));
-      if(series.kind==='connected-points')return {...series,points:small.filter(n=>n.tagName.toLowerCase()==='circle'&&n.getAttribute('fill')===series.color).map(node=>({node,...toolCenter(svg,node)}))};
+      if(series.kind==='connected-points')return {...series,points:small.filter(n=>n.tagName.toLowerCase()===series.marker.tagName.toLowerCase()&&n.getAttribute('fill')===series.color).map(node=>({node,...toolCenter(svg,node)}))};
       if(series.kind==='point')return {...series,points:small.filter(n=>n.tagName.toLowerCase()===series.marker.tagName.toLowerCase()&&n.getAttribute('fill')===series.color).map(node=>({node,...toolCenter(svg,node)}))};
       const onLine=p=>paths.some(points=>{const a=points[0],b=points.at(-1);return Math.abs((p.x-a.x)*(b.y-a.y)-(p.y-a.y)*(b.x-a.x))/Math.hypot(b.x-a.x,b.y-a.y)<1.5;});
       return {...series,points:raw.filter(n=>{const b=n.getBBox();return b.width>=4&&b.width<=18&&b.height>=4&&b.height<=18&&n.getAttribute('fill')==='#ffffff'&&['rect','path'].includes(n.tagName.toLowerCase())&&inside(toolCenter(svg,n))&&onLine(toolCenter(svg,n));}).map(node=>({node,...toolCenter(svg,node)}))};
@@ -653,6 +797,65 @@
       return {completed:plan.length};
     }finally{for(const {el,visibility} of overlays)el.style.visibility=visibility;}
   }
+  function hasEditablePalette(svg){
+    if(svg?.tagName?.toLowerCase()!=='svg')return false;
+    const texts=[...svg.querySelectorAll('text')].filter(StudyMedia.drawn).map(node=>({text:clean(node.textContent),x:Number(node.getAttribute('x')),y:Number(node.getAttribute('y'))}));
+    return [...svg.querySelectorAll('rect,path,circle')].filter(StudyMedia.drawn).some(node=>{
+      const box=node.getBBox();
+      if(node.tagName.toLowerCase()==='rect'&&Number(node.getAttribute('fill-opacity')||1)===0&&box.width===40&&box.height===30&&texts.some(t=>t.x>box.x-40&&t.x<box.x+80&&t.y>box.y+30&&t.y<box.y+70))return true;
+      const points=node.tagName.toLowerCase()==='path'?toolPath(node):null;
+      if(points?.length!==2||Math.abs(points[0].y-points[1].y)>.1||Math.abs(points[0].x-points[1].x)<15||Math.abs(points[0].x-points[1].x)>80)return false;
+      const center={x:(points[0].x+points[1].x)/2,y:points[0].y};
+      return center.x>Number(svg.getAttribute('width'))*.65&&texts.some(t=>t.text&&Math.abs(t.x-center.x)<85&&t.y>center.y+25&&t.y<center.y+55);
+    });
+  }
+  function inspectMixed(root,graphics,prompt=''){
+    const targets=graphics.filter(svg=>hasEditablePalette(svg));
+    if(targets.length<2)return null;
+    const charts=targets.map(svg=>inspectShiftAnswer(svg,prompt)||inspectTools(svg,prompt));
+    // Existing separately instructed curve graphs keep their own adapter.
+    if(charts.every(chart=>chart?.mode==='curve-answer'))return null;
+    if(charts.some(chart=>!chart))return {unsupported:true,reason:'One of this question’s editable graphs is unsupported. No graph or choice answer was entered.'};
+    const extra=graphics.filter(graphic=>!targets.includes(graphic)).map(graphic=>readReference(graphic,{allowQualitative:true})||readTimeSeries(graphic,prompt)||readDescription(graphic,{allowQualitative:true}));
+    if(extra.some(reference=>!reference))return {unsupported:true,reason:'Another graphic in this question could not be represented. Review the complete question manually.'};
+    const referenceData=[...charts.map((chart,index)=>({graph:index+1,type:chart.mode,...(chart.mode==='cartesian-tools'?{tools:chart.series.map(({label,kind})=>({label,kind})),xAxis:chart.xTicks.map(t=>t.value),yAxis:chart.yTicks.map(t=>t.value),background:chart.referenceData||null}:{chart:chart.referenceData})})),...extra.map(reference=>({reference}))];
+    return {mode:'graph-set',svg:charts[0].svg,charts,prompt,series:charts.flatMap(chart=>chart.series),referenceData,populated:charts.every(chart=>chart.populated),partial:charts.some(chart=>chart.populated)&&!charts.every(chart=>chart.populated)};
+  }
+  const freshMixedChart=chart=>chart.mode==='cartesian-tools'?inspectTools(chart.svg,chart.prompt):inspectCurveChart(chart);
+  function validateMixed(value,chart,{allowPopulated=false}={}){
+    if((chart.populated||chart.partial)&&!allowPopulated)throw Error('Some graphs already contain work. Review existing graphs before continuing.');
+    if(!Array.isArray(value)||value.length!==chart.charts.length)throw Error('Return one complete answer for every graph in this question.');
+    return chart.charts.map((target,index)=>{
+      const entry=value[index];
+      if(!entry||entry.graph!==index+1||Object.keys(entry).some(key=>!['graph','answer'].includes(key)))throw Error('Graph answers must match their numbered graph and contain only graph and answer.');
+      return {graph:index+1,answer:validate(entry.answer,target,{allowPopulated})};
+    });
+  }
+  function mixedRetained(chart,receipt){
+    return !!chart&&receipt?.completed===chart.charts.length&&receipt.results?.length===chart.charts.length&&chart.charts.every((target,index)=>{
+      const fresh=freshMixedChart(target),result=receipt.results[index];
+      return target.mode==='cartesian-tools'?toolRetained(fresh,result.plan):curvesMatch(fresh,result.placed);
+    });
+  }
+  async function applyMixed(chart,value,guard,status=()=>{}){
+    const plan=validateMixed(value,chart),results=[];
+    for(const [index,target] of chart.charts.entries()){
+      if(!guard())throw Error('Stopped.');
+      for(let previous=0;previous<results.length;previous++){
+        const old=chart.charts[previous],fresh=freshMixedChart(old),result=results[previous];
+        if(!(old.mode==='cartesian-tools'?toolRetained(fresh,result.plan):curvesMatch(fresh,result.placed)))throw Error('An earlier graph changed. Auto stopped before grading.');
+      }
+      const fresh=freshMixedChart(target);
+      if(!fresh||target.mode==='cartesian-tools'&&fresh.populated||target.mode==='curve-answer'&&!curvesMatch(fresh,target))throw Error('A graph changed while waiting for AI. Review existing work.');
+      status('Graph '+(index+1)+' of '+chart.charts.length+'…');
+      const raw=plan[index].answer;
+      if(target.mode==='cartesian-tools'){await applyTools(fresh,raw,guard,status);results.push({plan:raw});}
+      else results.push(await applyCurveAnswer(fresh,raw,guard,status));
+    }
+    const receipt={completed:results.length,results};
+    if(!guard()||!mixedRetained(chart,receipt))throw Error('Not every graph placement was retained. Auto stopped before grading.');
+    return receipt;
+  }
   function inspect(svg,prompt=''){
     // Do not depend on the chart library's optional <desc> text: some Aplia
     // builds expose the same interactive SVG without that metadata (or use
@@ -699,6 +902,7 @@
     return {svg,xTicks,yTicks,years,plot,series,populated,yAxisLabel,unitSuffix};
   }
   function validate(value,chart,{allowPopulated=false}={}){
+    if(chart?.mode==='graph-set')return validateMixed(value,chart,{allowPopulated});
     if(chart?.mode==='curve-answers')return validateCurveAnswers(value,chart,{allowPopulated});
     if(chart?.mode==='ppf-intercepts')return validatePpf(value,chart,{allowPopulated});
     if(chart?.mode==='cartesian-tools')return validateTools(value,chart,{allowPopulated});
@@ -826,5 +1030,5 @@
       if(!hasPoint(chart,series,point))throw Error(`MindTap did not retain the ${series.label} point for ${point.x}. Auto stopped.`);
     }finally{if(overlay)overlay.style.visibility=priorVisibility;}
   }
-  globalThis.StudyMindTapGraph={inspect,inspectTools,validateTools,validateCurveAnswers,applyCurveAnswers,curveAnswersRetained,readTools,toolRetained,applyTools,inspectPpf,validatePpf,ppfRetained,applyPpf,readReference,readDescription,inspectCurves,shiftAnswerTarget,inspectShiftAnswer,inspectCurveChart,validateCurvePlan,curvesMatch,moveCurve,applyCurvePlan,applyCurveAnswer,validate,coordinate,valueAtPosition,yearAtPosition,makeVisible,hasPoint,drag};
+  globalThis.StudyMindTapGraph={inspectMixed,validateMixed,applyMixed,mixedRetained,hasEditablePalette,inspect,inspectTools,validateTools,validateCurveAnswers,applyCurveAnswers,curveAnswersRetained,readTools,toolRetained,applyTools,inspectPpf,validatePpf,ppfRetained,applyPpf,readReference,readTimeSeries,readDescription,inspectCurves,shiftAnswerTarget,inspectShiftAnswer,inspectCurveChart,validateCurvePlan,curvesMatch,moveCurve,applyCurvePlan,applyCurveAnswer,validate,coordinate,valueAtPosition,yearAtPosition,makeVisible,hasPoint,drag};
 })();

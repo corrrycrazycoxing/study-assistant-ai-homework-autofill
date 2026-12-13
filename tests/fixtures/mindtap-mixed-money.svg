@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="557" height="440">
+<rect x="0" y="0" width="520" height="440" fill="#ffffff" stroke="none"/>
+<path d="M451.5,70L499.5,70" stroke="#8bd865" fill="none" stroke-width="4" data-palette-line="New MS Curve"/>
+<path d="M475.5,66L481.5,74L469.5,74Z" fill="#ffffff" stroke="#000000" data-tool="New MS Curve"/>
+<rect x="455.5" y="55" width="40" height="30" fill="#000000" fill-opacity="0" stroke="none"/>
+<path d="M462.5,140L475.5,140" stroke="#333333" fill="none"/>
+<path d="M469.5,138L473.5,138L473.5,134L477.5,134L477.5,138L481.5,138L481.5,142L477.5,142L477.5,146L473.5,146L473.5,142L469.5,142Z" fill="#333333" stroke="#000000" data-tool="New Equilibrium"/>
+<rect x="455.5" y="125" width="40" height="30" fill="#000000" fill-opacity="0" stroke="none"/>
+<path d="M50,366L50,374M90,366L90,374M130,366L130,374M170,366L170,374M210,366L210,374M250,366L250,374M290,366L290,374M330,366L330,374M370,366L370,374" stroke="#666666" fill="none"/>
+<path d="M46,50L54,50M46,90L54,90M46,130L54,130M46,170L54,170M46,210L54,210M46,250L54,250M46,290L54,290M46,330L54,330M46,370L54,370" stroke="#666666" fill="none"/>
+<path d="M50,370L370,370M50,50L50,370" stroke="#666666" fill="none"/>
+<path d="M210,50L210,370" stroke="#ff9900" fill="none" data-fixed="supply"/>
+<path d="M50,130L370,290" stroke="#83acd3" fill="none" data-fixed="demand"/>
+<path d="M210,203L212.8,206.5L217,206.5L214.66666666666666,210L217,213.5L212.8,213.5L210,217L207.2,213.5L203,213.5L205.33333333333334,210L203,206.5L207.2,206.5Z" fill="#999999" stroke="#000000"/>
+<text x="435" y="106">New MS Curve</text><text x="432" y="176">New Equilibrium</text>
+<text x="50" y="386">0</text><text x="90" y="386">0.1</text><text x="130" y="386">0.2</text><text x="170" y="386">0.3</text><text x="210" y="386">0.4</text><text x="250" y="386">0.5</text><text x="290" y="386">0.6</text><text x="329" y="386">0.7</text><text x="369" y="386">0.8</text>
+<text x="28" y="50">5.5</text><text x="28" y="90">5.0</text><text x="28" y="130">4.5</text><text x="28" y="170">4.0</text><text x="28" y="210">3.5</text><text x="28" y="250">3.0</text><text x="28" y="290">2.5</text><text x="28" y="330">2.0</text><text x="28" y="370">1.5</text>
+<text x="-68" y="213">INTEREST RATE (Percent)</text><text x="136" y="403">MONEY (Trillions of dollars)</text><text x="220" y="360">Money Supply</text><text x="60" y="120">Money Demand</text>
+</svg>

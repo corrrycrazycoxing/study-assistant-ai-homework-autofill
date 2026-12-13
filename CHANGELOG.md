@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.1 — 2026-12-12
+
+### Fixed
+- Complete mixed MindTap questions containing line tools, equilibrium points and a separate curve-shift graph; verify every graph placement before continuing.
+- Recognize AD/AS and standalone AD answer graphs, shift both curves when required, and align natural-output answers to fixed LRAS.
+- Read named reference points and segmented time-series charts; preserve static money-market curves and handle rounded axis labels.
+- Keep question-level recovery active across native page transitions and avoid blocking the question skip controls with an assignment review dialog.
+
+### Verification
+- Full repository regression, syntax, deterministic build and installable ZIP checks passed.
+- Local production-adapter browser replay covers complete mixed graph entry, missing graph rejection and reverted-placement protection without grading or submission.
+- Full live post-update coverage of every graph variant is not claimed.
+
 ## 3.0.0 — 2026-12-02
 
 ### Added

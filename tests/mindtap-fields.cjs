@@ -25,6 +25,9 @@ assert.equal(hasAnswer({kind:'dropdown',displayValue:'Choose an answer'}),false,
 assert.equal(hasAnswer({kind:'dropdown',selectedValues:['$104']}),true,'selected dropdown answers are protected');
 assert.equal(requiresManualGraph({hasDiagram:true,text:'Use the points to plot values on the graph.'}),true,'a plotted graph paired with visible image content is treated as a manual interaction');
 assert.equal(requiresManualGraph({hasDiagram:true,text:'Adjust the graph to show the change in employment.'}),true,'adjustment instructions cannot bypass the required graph answer');
+assert.equal(requiresManualGraph({hasDiagram:true,text:'Show the effect of these technological advances regarding tablet computers have on the market for laptop computers.'}),true,'an unsupported Show the effect graph must not silently omit the graph answer');
+assert.equal(requiresManualGraph({hasDiagram:true,text:'Show the effects of a tax on the market.'}),true,'plural effect instructions remain graph interactions');
+assert.equal(requiresManualGraph({hasDiagram:true,text:'Show the effect this new technological requirement has on the market for laptop computers.'}),true,'the live wording does not require of');
 assert.equal(requiresManualGraph({hasDiagram:false,text:'Plot the points on the graph.'}),false,'graph wording without captured graph content is not enough to classify a graph widget');
 assert.equal(requiresManualGraph({hasDiagram:true,text:'Which value is shown in this graph?'}),false,'ordinary questions about a figure remain eligible for supported field types');
 assert.equal(hasAnswer({kind:'graph',value:false}),false,'an untouched point plot remains unanswered');

@@ -1,5 +1,30 @@
 # Development decisions and handoffs
 
+## December 8, 2026 — Discover static references from rendered SVG
+
+Do not require graph wording to discover a visible SVG reference. Identify supported geometry from its structure and calibration, preserve visible labels such as AD/AS, and distinguish reference extraction from editable graph actions. No-tick diagrams can support qualitative word choices but must not imply numeric coordinates or ungraded interaction permission. Existing unsupported-layout guards remain.
+
+
+## December 8, 2026 — Read segmented time-series references separately from plotting
+
+Treat “graph included/shown/displayed below/above” as reference-chart wording. Read calibrated contiguous rendered time-series segments and shaded intervals without requesting an image or treating the chart as an answer widget. Reject ambiguous geometry instead of guessing. Diagnose the actual answer subtree before attributing a rejection to unrelated page helper iframes.
+
+
+## December 2, 2026 — Match native effect wording and preserve question-level recovery
+
+“Show the effect” can be followed directly by this/these or another noun phrase; do not require “of”. Regression wording should come from the actual current page. Navigation/startup question errors must honor the same skip setting and durable receipt/one-use handoff checks as errors in the main loop. Keep recoverable question errors inline so Resume and Skip remain accessible; reserve automatic modal display for queue completion and explicit saved-work consent.
+
+
+## December 2, 2026 — Route qualitative effect instructions to curve shifts
+
+Treat “Show the effect(s) of” as the same explicit graph-answer instruction as “Adjust the graph to show” for the existing Supply/Demand shift adapter. Match each rendered instruction to its following editable chart and retain each result independently. Do not treat these no-number market graphs as point plotting, relax exact two-curve recognition, or select an earlier reference diagram. Mark unrecognized effect plots as required graph interactions so picture capture or ordinary fields cannot silently omit their graph answer.
+
+
+## December 2, 2026 — Use graph instructions to distinguish palette behavior
+
+Square and diamond markers are not proof of a whole-line tool. Read point/points/line instructions before choosing between single-point drops, connected series and two-endpoint dragging. Verify connected square/diamond series using the marker's native shape and color; never treat one retained point as a completed curve. Accept MindTap's “square point” and “square symbol” wording. Reject contradictory instructions rather than guessing; preserve existing-work safeguards. These fixes do not imply all saved question issues or static reference layouts are supported.
+
+
 ## December 2, 2026 — Major release 3.0.0
 
 The owner explicitly selected 3.0 for the accumulated feature release. Use 3.0.0 consistently for the manifest, setup guide, changelog, release tag and package; preserve the already published 2.8.0–2.9.0 history. Keep local browser outputs and filesystem duplicate copies out of source and ZIP artifacts. Publish to the existing main branch and create a matching release after checks pass. No Chrome Web Store submission or automatic replacement of the user’s installed unpacked folder is part of this release.
@@ -1086,3 +1111,23 @@ MindTap Course Auto recovery may skip a single question only after durable answe
 ## December 2 — A retired MindTap course has one reload notice owner
 
 On extension invalidation, the unified assignment panel must yield its retired notice to MindTap's outer course shell when local native course context exists. The outer shell must stop presenting disconnected run controls or progress and offer only a collapsible reconnect notice. Do not hide standalone assignment notices or other publishers. Keep normal live-context heartbeat expiry as a fallback for reachable Stop controls; reload retirement is distinct from a transient lost heartbeat. Old document DOM cannot receive changed content scripts without refreshing the page.
+
+## December 9 — Multiple changed curves belong to one graph
+
+Retain the existing flat answer.graph schema: repeated scenario IDs mean distinct changed curves on the same graph, never another graph or a reset. Validate every graph and forbid duplicate labels; explicit local both-curves instructions require both entries. Recognize physical AD/AS straight-line geometry and visible labels, retain exact identities, reuse native gesture verification, and preserve previously moved curves while placing the next. Keep ungraded reference demonstrations' reset semantics separate.
+
+Static numeric references can include named point labels alongside curve labels. Associate a named point only with an unambiguous rendered marker and calibrated axes; do not infer coordinates from label position or question prose. Send namedPoints separately, preserve missing/ambiguous marker fallback and never turn a static reference into an editable graph. Captured live geometry plus local production tests do not prove live post-update entry; record that boundary.
+
+## December 11 — Recognize editable natural-output graphs and align to fixed LRAS
+
+A visible fixed LRAS curve does not make the AD/AS widget reference-only. Include its graph answer field even when phrased shift either the AS curve or the AD curve; never tell the chatbot to omit an actual editable graph. Keep LRAS fixed, derive the movement from rendered straight-line intersections, verify the final AD/AS intersection against LRAS and retain every other curve. Qualitative quarter-width shifts are inappropriate when natural output defines an exact destination. Single AD graphs are also legitimate answer controls. Mixed point/line tools plus another curve graph still require combined field ownership; manual native success is not proof of that integration.
+
+
+## December 12 — Treat mixed graph types as one complete question plan
+
+Discover all rendered editable palette SVGs and classify each control, retaining their separate graph numbers, metadata, complete answer schemas and placement receipts. Do not let the first supported graph hide another unsupported graph. Validate the whole plan before entry; retain every earlier placement after subsequent graphs, and block choices/grading if any revert. Keep static, labelled background curves and gray reference stars separate from answer markers; preserve their geometry too. Use actual short axis tick strokes for one-pixel label rounding and scope anchor-based label association to background extraction so existing qualitative curve matching is unchanged. Local saved-geometry replay validates production integration without altering submitted coursework; report live verification separately.
+
+
+## December 12 — Publish accumulated graph corrections as 3.0.1
+
+Use a new patch version for the existing MindTap graph/reference/recovery corrections; retain main and existing remote, synchronize install/version documentation, and publish a matching new tag and allowlisted ZIP. Keep local browser replay evidence separate from live publisher verification. Never overwrite 3.0.0 artifacts or include local credentials/diagnostic outputs in the package.
