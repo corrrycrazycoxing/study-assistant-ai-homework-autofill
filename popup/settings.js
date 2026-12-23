@@ -154,3 +154,5 @@
     render();const section=new URLSearchParams(location.search).get('category');if(section)showCategory(section);availability();notebooks();
   })().catch(error=>{$('saved').textContent=error.message;});
 })();
+
+document.getElementById('diagnostics').onclick=()=>StudyDiagnostics.open().catch(()=>{document.getElementById('saved').textContent='Could not open diagnostic report. Reload the extension and retry.';});

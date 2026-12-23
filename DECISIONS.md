@@ -1131,3 +1131,7 @@ Discover all rendered editable palette SVGs and classify each control, retaining
 ## December 12 — Publish accumulated graph corrections as 3.0.1
 
 Use a new patch version for the existing MindTap graph/reference/recovery corrections; retain main and existing remote, synchronize install/version documentation, and publish a matching new tag and allowlisted ZIP. Keep local browser replay evidence separate from live publisher verification. Never overwrite 3.0.0 artifacts or include local credentials/diagnostic outputs in the package.
+
+## Support reports are generated and reviewed locally
+
+Use allowlisted structural JSON instead of raw HTML. Restrict collection to the explicitly selected tab, supported question regions and accessible documents. Export workflow categories by default and gate question text, visible feedback and the latest prepared answer preview behind a separate opt-in. Users can edit the exact export and must reconfirm after editing. Preserve site access boundaries and keep sending the report a separate manual action.

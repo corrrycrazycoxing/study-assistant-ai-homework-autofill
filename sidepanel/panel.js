@@ -115,7 +115,7 @@ function renderActivity(s){
  $('activity-step').textContent=current.stage===null?'Not started':'Stage '+(current.stage+1)+' of 5';
  $('activity-label').textContent=current.label;
  const signature=JSON.stringify([current.stage,s.page?.status,s.phase,s.run?.phase]);
- if(s.page&&signature!==eventSignature){eventSignature=signature;events.unshift({time:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),text:current.label});events=events.slice(0,8);$('activity-events').replaceChildren(...events.map(e=>{const li=node('li');li.append(node('time',e.time),node('span',e.text));return li;}));$('activity-count').textContent=String(events.length);}
+ if(s.page&&signature!==eventSignature){eventSignature=signature;events.unshift({stage:current.stage,time:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),text:current.label});events=events.slice(0,8);$('activity-events').replaceChildren(...events.map(e=>{const li=node('li');li.append(node('time',e.time),node('span',e.text));return li;}));$('activity-count').textContent=String(events.length);}
 }
 function renderAttention(s){
  const advice=StudyReview.recovery(s,actionError);$('attention').hidden=!advice;
@@ -275,3 +275,5 @@ $('canvas-course-load').onclick=()=>action('studyCanvasCourseControl',{tab:snaps
 async function showTestingTools(){const data=await chrome.storage.sync.get('featureSettings');const hidden=!StudyConfig.featureEnabled(data,'testingTools');typeTesterButton.hidden=hidden;testerAttemptOption.hidden=hidden;}showTestingTools();chrome.storage.onChanged.addListener((changes,area)=>{if(area==='sync'&&changes.featureSettings)showTestingTools();});
 
 $('mindtap-type-finder').onclick=async()=>{try{const result=await chrome.runtime.sendMessage({type:'mindtapInspectOpen',tab:snapshot?.page?.tab});if(!result?.received)throw Error(result?.error||'Could not open the finder.');}catch(e){error(e.message);}};
+
+$('diagnostics').onclick=()=>StudyDiagnostics.open({tab:selected?.tab??snapshot?.canvasCourse?.tab,events}).catch(()=>error('Could not open the diagnostic report. Reload the extension and retry.'));

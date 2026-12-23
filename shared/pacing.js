@@ -115,6 +115,18 @@
         finder.onclick=async()=>{try{const result=await chrome.runtime.sendMessage({type:'mindtapInspectOpen'});if(!result?.received)throw Error(result?.error||'Could not open the finder.');}catch(error){ui.getElementById('controls-note').textContent=error.message;}};
         controlsMenu.insertBefore(finder,ui.getElementById('controls-settings'));
       }
+      const diagnostic=document.createElement('button');
+      diagnostic.type='button';
+      diagnostic.textContent='Export diagnostic report';
+      diagnostic.onclick=async()=>{
+        try{
+          const result=await chrome.runtime.sendMessage({type:'studyDiagnosticsOpen'});
+          if(!result?.received)throw Error('Could not open diagnostic report.');
+        }catch{
+          ui.getElementById('controls-note').textContent='Reload the extension and assignment to open a diagnostic report.';
+        }
+      };
+      controlsMenu.insertBefore(diagnostic,ui.getElementById('controls-settings'));
       document.addEventListener('pointerdown',event=>{if(!controlsMenu.hidden&&!paceControls.contains(event.target)){controlsMenu.hidden=true;renderOpen();}},true);
       ui.addEventListener('keydown',event=>{if(event.key==='Escape'&&!controlsMenu.hidden){controlsMenu.hidden=true;renderOpen();controlsButton.focus();}});
       ui.getElementById('panel').onclick=()=>{menu.hidden=true;renderOpen();chrome.runtime.sendMessage({type:'studyOpenPanel'}).then(r=>{if(!r?.received)ui.getElementById('note').textContent=r?.error||'The assistant panel could not be opened.';}).catch(()=>{ui.getElementById('note').textContent='Reload the extension, then try opening the assistant panel again.';});};

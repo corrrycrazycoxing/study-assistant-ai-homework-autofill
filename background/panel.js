@@ -22,6 +22,13 @@ async function receivePageState(m,sender){
   if(s.timer)clean.timer={label:String(s.timer.label||'').slice(0,500),note:String(s.timer.note||'').slice(0,500),pauseLabel:String(s.timer.pauseLabel||'Pause').slice(0,80),progress:Math.max(0,Math.min(1,Number(s.timer.progress)||0))};
   if(s.course&&Number.isSafeInteger(s.course.total)&&s.course.total>0&&Number.isSafeInteger(s.course.done)&&s.course.done>=0&&s.course.done<=s.course.total)clean.course={label:String(s.course.label||'').slice(0,500),total:s.course.total,done:s.course.done,review:s.course.review===true};
   const {pageStates={}}=await chrome.storage.session.get('pageStates');const key=sender.tab.id+':'+sender.frameId;
+  if(globalThis.StudyDiagnostics){
+    const previous=pageStates[key];
+    const event=StudyDiagnostics.code(clean.status);
+    const history=previous?.pageId===clean.pageId?(previous.diagnosticStages||[]).slice(-12):[];
+    if(history.at(-1)?.event!==event)history.push({event});
+    clean.diagnosticStages=history.slice(-12);
+  }
   pageStates[key]={...clean,tab:sender.tab.id,frame:sender.frameId,documentId:sender.documentId,sourceUrl:sender.url,title:sender.tab.title||StudyConfig.names[platform],updated:Date.now(),checkpointKey:await checkpointKey(sender,platform)};
   const fresh=Object.fromEntries(Object.entries(pageStates).filter(([,v])=>Date.now()-v.updated<20000).slice(-30));await chrome.storage.session.set({pageStates:fresh});
   await canvasMcGrawObserve(clean,sender);

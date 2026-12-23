@@ -1,9 +1,9 @@
-Study Assistant 3.0.1
+Study Assistant 3.1.0
 
-This update fixes MindTap graph questions that combine several control types. Line tools, equilibrium points and separate curve shifts are included in one complete plan, and every placement is checked before Auto continues. Missing graph answers or reverted placements stop the run.
+If Study Assistant stops on a question, you can now download a diagnostic report. Open **Support → Export diagnostic report** in the side panel, select the affected tab, and prepare the report. The same control is available in Settings and the assignment Controls menu.
 
-AD/AS graphs support both-curve shifts, standalone AD controls and exact alignment to fixed LRAS when restoring natural output. Reference readers handle named points, segmented time-series charts, fixed money-market curves and rounded axis labels. Question-level skip recovery now survives native page transitions, with fewer blocking assignment dialogs.
+Reports include the extension build, detected controls, graph structure, and available workflow stages. You can choose to include question text, visible feedback, and the latest prepared answer preview. Review and edit the report before downloading it. Attach the JSON manually to a GitHub issue if you choose to share it.
 
-Verification: full repository regressions, syntax, deterministic build and installable ZIP checks passed. Local browser replay exercised the production reader, request and entry paths with complete and incomplete graph plans and a placement that reverted, without grading or submission. Full live post-update coverage of every variant is not claimed.
+The export was tested with synthetic questions and simulated Chrome frames, including a MindTap question embedded in Canvas. Capture on live publisher pages remains unverified.
 
-Install: extract study-assistant-3.0.1.zip and load the Study-Assistant-3.0.1 folder containing manifest.json in Chrome Extensions. For an existing unpacked installation, replace its files, reload Study Assistant, and refresh assignment/course and connected AI tabs after saving any unsaved work. GitHub does not update local unpacked files automatically.
+To install, extract **study-assistant-3.1.0.zip** and load the **Study-Assistant-3.1.0** folder in Chrome Extensions. Reload Study Assistant and refresh the assignment after replacing an existing unpacked build.

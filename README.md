@@ -1,4 +1,4 @@
-# Study Assistant — AI Homework Autofill (3.0.1)
+# Study Assistant — AI Homework Autofill (3.1.0)
 
 Autofill supported homework fields on **McGraw Connect, Pearson MyLab, Canvas and MindTap** using a connected ChatGPT, Gemini or DeepSeek tab.
 
@@ -8,13 +8,13 @@ Open a supported assignment and a connected AI tab, then open the Study Assistan
 
 ## Download and install
 
-**[Download the latest published build for Chrome](https://github.com/corrrycrazycoxing/study-assistant-ai-homework-autofill/releases/latest)** · [ZIP for this checkout’s version, 3.0.1](https://github.com/corrrycrazycoxing/study-assistant-ai-homework-autofill/releases/download/v3.0.1/study-assistant-3.0.1.zip)
+**[Download the latest published build for Chrome](https://github.com/corrrycrazycoxing/study-assistant-ai-homework-autofill/releases/latest)** · [ZIP for this checkout’s version, 3.1.0](https://github.com/corrrycrazycoxing/study-assistant-ai-homework-autofill/releases/download/v3.1.0/study-assistant-3.1.0.zip)
 
-This source checkout and its matching release package use version **3.0.1**.
+This source checkout and its matching release package use version **3.1.0**.
 
 1. Download the ZIP above and **extract it**. Keep the extracted folder; Chrome cannot load the ZIP itself.
 2. In Chrome, open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the extracted folder that contains `manifest.json` directly, **Study-Assistant-3.0.1**. Do not select the ZIP or its parent folder.
+3. Click **Load unpacked** and select the extracted folder that contains `manifest.json` directly, **Study-Assistant-3.1.0**. Do not select the ZIP or its parent folder.
 4. Open a supported assignment, reload that tab and your AI tab, then click the Study Assistant extension icon to open its side panel. On first use, read the warning and complete the walkthrough before starting.
 
 To update a previous unpacked installation, either use the optional helper described under [Updating an unpacked installation](#updating-an-unpacked-installation), or download and extract the new ZIP and load its folder in `chrome://extensions`. A GitHub release does not update local files automatically. Reload Study Assistant in Chrome after replacing the files, then reopen your assignment, course dashboard or assignment-list tabs, and connected AI tabs so they load the new controls.
@@ -24,6 +24,7 @@ To update a previous unpacked installation, either use the optional helper descr
 
 ## What changed recently
 
+- **3.1.0:** Adds a diagnostic report you can review, download and attach to a GitHub issue.
 - **3.0.1:** Fixes mixed MindTap graph questions, AD/AS and fixed-LRAS shifts, reference-chart reading and question-level recovery.
 - **3.0.0:** Combines Canvas, added publisher courses and confirmed workflows into a proactive assignment inventory. Adds upcoming work, due-date run filters, saved reports and retry controls; expands MindTap question and graph support; adds optional MindTap course submission, question-level skipping and issue receipts; and unifies draggable panels, recovery, cleanup and launch animations. See the [release notes](RELEASE-NOTES.md) for verification limits.
 - **2.9.0:** Added Canvas inventory and date/type filters, saved-issue retries, optional Classic quiz submission, and notebook cleanup.
@@ -235,6 +236,12 @@ MindTap Course Mode uses a one-use native handoff for its first question. If a m
 - **Verify both surfaces before shipping.** Check first open, acknowledgement, reopening, collapse during an active run, and the side-panel handoff. Verify on the current build and distinguish fixture results from live checks.
 
 See [Shared controls and build identity](docs/unified-controls.md) for implementation details.
+
+## Export a diagnostic report
+
+Open **Support → Export diagnostic report** in the side panel. The same action is available in **Settings** and the assignment’s **Controls** menu. Choose the affected tab and click **Prepare report**. The report includes the build, selected settings, recent activity when available, and a description of visible controls and graph geometry. For example, it can show whether a graph contained SVG paths or whether the page exposed an unsupported slider.
+
+To investigate an incorrect answer, you can also include question text, visible feedback, and the latest prepared answer preview. This option is off by default. Review and edit the preview, confirm you reviewed it, and click **Download diagnostic report**. Attach the JSON manually to your [GitHub issue](https://github.com/corrrycrazycoxing/study-assistant-ai-homework-autofill/issues). Include course material only if you have permission to share it. Some embedded frames and unrecognized controls may yield a partial report.
 
 ## Permissions and source
 

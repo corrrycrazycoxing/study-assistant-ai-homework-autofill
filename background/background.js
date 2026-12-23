@@ -1,5 +1,5 @@
 'use strict';
-importScripts('../shared/build.js','../shared/security.js','../shared/course-dates.js','../shared/config.js','../shared/pacing.js','../shared/mindtap-course.js','../shared/canvas-mcgraw-course.js','../shared/added-courses.js','../shared/prevent-zone.js','../shared/readings.js','readings.js','../shared/canvas-quiz.js','quiz-lifecycle.js','canvas-quiz-course.js','canvas-catalog.js','added-courses.js','canvas-workflows.js','capture.js','panel.js','ai-recovery.js','notebooks.js','pearson-course.js','mindtap-course.js','mindtap-inspector.js','canvas-mcgraw-course.js','../shared/mcgraw-results.js','mcgraw-results-tester.js','prevent-zone.js');
+importScripts('../shared/build.js','../shared/security.js','../shared/diagnostics.js','../shared/course-dates.js','../shared/config.js','../shared/pacing.js','../shared/mindtap-course.js','../shared/canvas-mcgraw-course.js','../shared/added-courses.js','../shared/prevent-zone.js','../shared/readings.js','readings.js','../shared/canvas-quiz.js','quiz-lifecycle.js','canvas-quiz-course.js','canvas-catalog.js','added-courses.js','canvas-workflows.js','capture.js','panel.js','ai-recovery.js','notebooks.js','pearson-course.js','mindtap-course.js','mindtap-inspector.js','canvas-mcgraw-course.js','../shared/mcgraw-results.js','mcgraw-results-tester.js','prevent-zone.js');
 const hosts={chatgpt:'https://chatgpt.com/*',gemini:'https://gemini.google.com/*',deepseek:'https://chat.deepseek.com/*'};
 const origins={chatgpt:'https://chatgpt.com',gemini:'https://gemini.google.com',deepseek:'https://chat.deepseek.com'};
 const notebookHosts=['https://notebooklm.google.com/*','https://notebook.google.com/*'];
@@ -231,6 +231,13 @@ async function handle(message,sender){
   if(message.type.startsWith('mindtapCourse')){if(!/Stop$/.test(message.type)&&!StudyConfig.courseAllowed('mindtap',(await config())))throw Error('MindTap is disabled in settings.');if(['mindtapCourseStart','mindtapCourseContinue','mindtapCourseAllowProgress','mindtapCourseSubmitClaim','mindtapCourseSubmitClick','mindtapCourseSubmitConfirm'].includes(message.type)){if(await mindtapInspectorBusy(sender.tab?.id))throw Error('Stop the question type scan before starting Course Mode.');await requireSetup();}return mindtapCourseMessage(message,sender);}
   if(message.type.startsWith('mindtapAssignment')){if(!/Stop$/.test(message.type)&&!StudyConfig.allowed('mindtap',(await config())))throw Error('MindTap is disabled in settings.');if(message.type==='mindtapAssignmentStart'){if(await mindtapInspectorBusy(sender.tab?.id))throw Error('Stop the question type scan before starting Auto.');await requireSetup();}return mindtapCourseMessage(message,sender);}
   if(message.type==='studyCompleteSetup'){if(!panelSender(sender))return {received:false};return completeSetup(message);}
+  if(message.type==='studyDiagnosticsOpen'){
+    if(!sender.tab)return {received:false};
+    const publisherShell=sender.frameId===0&&sender.url?.startsWith('https://ng.cengage.com/static/nb/ui/evo/index.html?');
+    if(!publisherShell&&!await sourcePlatform(sender))return {received:false};
+    await StudyDiagnostics.open({tab:sender.tab.id});
+    return {received:true};
+  }
   if(message.type==='studyPageReport')return receivePageState(message,sender);
   if(message.type==='studyConsumeSettingsIntent'){
     if(!panelSender(sender))return {received:false};const {panelSettingsIntents={}}=await chrome.storage.session.get('panelSettingsIntents');

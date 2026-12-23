@@ -20,6 +20,10 @@ Canvas Course Auto keeps a local inventory of course and assignment metadata, in
 
 MindTap question skipping stores bounded, answer-free question/part issue receipts locally for review and export. Added publisher course URLs and metadata remain in local browser extension storage. Optional supplied sign-in details are passed only to the chosen publisher login and are cleared from the request after use; the extension does not persist the password. Never include credentials in exported receipts or support reports.
 
+## Diagnostic reports
+
+An optional local diagnostic export captures the selected tab’s supported question structure, including control types and SVG geometry, plus selected settings and available workflow status. By default it omits question text, answer previews, and feedback. Users can opt in to that content, review and edit the report, and choose whether to download and share it. The capture excludes form values, password fields, cookies, page addresses, screenshots, and raw page HTML. Text filtering is best effort and may miss personal details. The extension does not upload diagnostic reports. A downloaded copy stays on the user’s device unless the user shares it.
+
 ## Sharing
 
 Question data is shared with the supported AI services used for the request and with the learning site already open in the user's browser as part of normal page interaction. The extension does not sell personal information, run advertising profiles, or add analytics trackers. It does not expose bundled extension resources through `web_accessible_resources`.

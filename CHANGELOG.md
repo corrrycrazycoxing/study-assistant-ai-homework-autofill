@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0 — 2026-12-22
+
+### Added
+- Export a diagnostic report from the side panel, Settings, or the assignment Controls menu. Review and edit the exact report before downloading.
+- Include detected controls, visible graph structure, workflow stages, and selected settings. Question text, visible feedback, and the latest prepared answer preview are opt-in.
+
+### Verification
+- Repository regressions and extension ZIP checks cover the export. Diagnostic capture was tested with synthetic questions and simulated Chrome frames.
+
 ## 3.0.1 — 2026-12-12
 
 ### Fixed
